@@ -118,6 +118,9 @@ def plan_command(
     options: int = typer.Option(
         5, "--options", help="Ranked options to show, each a different move this week."
     ),
+    odds: bool = typer.Option(
+        True, help="Take the coming round's expected goals from the betting market."
+    ),
 ) -> None:
     """Rank this week's best options — transfers, captain, chips — for you to choose from."""
     from .advise import advise, format_report
@@ -137,6 +140,7 @@ def plan_command(
             solver_time_limit=solver_seconds,
             config=PolicyConfig.parse(config),
             n_options=options,
+            use_odds=odds,
         )
         typer.echo(format_report(recommendation))
     finally:

@@ -28,6 +28,7 @@ import pandas as pd
 
 from .api import FPLAPIError, FPLClient
 from .features import flow as flow_module
+from .features import market as market_module
 from .ingest.sources import CURRENT_SEASON
 from .options import news as news_module
 from .options import revisions as revisions_module
@@ -225,6 +226,7 @@ def advise(
     solver_time_limit: int = 120,
     config: PolicyConfig | None = None,
     n_options: int = DEFAULT_OPTIONS,
+    use_odds: bool = True,
 ) -> Recommendation:
     """Produce a full weekly recommendation. See the module docstring for the stages.
 
@@ -234,6 +236,8 @@ def advise(
             replay runs, so what is measured is what is played.
         n_options: How many ranked options to return (roll is added as a reference when it
             falls outside them).
+        use_odds: Take the coming round's expected goals from the betting market when its
+            prices are out (:mod:`fplass.features.market`); the later weeks keep the model's.
     """
     notes: list[str] = []
     config = config or PolicyConfig()
@@ -261,6 +265,10 @@ def advise(
     models = models or project.fit_models(con, season=season)
     availability = players[["element", "status", "chance_of_playing_next_round", "news"]]
     flow = _live_flow(con, players, season, target_gameweek, deadline)
+    fixture_xg = None
+    if use_odds:
+        fixture_xg, odds_note = market_module.live_fixture_xg(con, season, target_gameweek)
+        notes.append(odds_note)
     result, player_matches, models = project.project(
         con,
         models=models,
@@ -273,6 +281,7 @@ def advise(
         store=True,
         flow=flow,
         flow_max_shift=LIVE_FLOW_MAX_SHIFT,
+        fixture_xg=fixture_xg,
     )
     # The planning horizon, and the terminal value read from the weeks projected beyond it.
     expected_points, terminal = split_horizon(result.expected_points, config)

@@ -79,3 +79,42 @@ def test_the_better_rate_wins_the_held_out_test():
     results = odds.held_out(pd.concat(frames, ignore_index=True))
     assert (results["goals_market"] > results["goals_model"]).all()
     assert (results["blend_weight_market"] > 0.7).all()
+
+
+def _warehouse_with_one_round():
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE teams (season VARCHAR, team_id INTEGER, code INTEGER)")
+    con.execute("INSERT INTO teams VALUES ('2026-27', 1, 3), ('2026-27', 2, 43), "
+                "('2026-27', 3, 14), ('2026-27', 4, 1)")
+    con.execute("CREATE TABLE fixtures (season VARCHAR, fixture_id INTEGER, event INTEGER, "
+                "team_h INTEGER, team_a INTEGER)")
+    con.execute("INSERT INTO fixtures VALUES ('2026-27', 101, 11, 1, 2), "
+                "('2026-27', 102, 11, 3, 4), ('2026-27', 111, 12, 2, 1)")
+    return con
+
+
+def test_the_coming_round_takes_the_market_goals_for_the_fixtures_it_prices(tmp_path):
+    from fplass.features import market
+
+    upcoming = pd.DataFrame({
+        "Div": ["E0", "E0", "SP1"], "HomeTeam": ["Arsenal", "Man City", "Barcelona"],
+        "AwayTeam": ["Man City", "Arsenal", "Getafe"],
+        "AvgH": [2.6, 1.6, 1.3], "AvgD": [3.5, 4.2, 5.0], "AvgA": [2.7, 5.0, 9.0],
+        "Avg>2.5": [1.8, 1.6, 1.7], "Avg<2.5": [2.0, 2.3, 2.1],
+    })
+    con = _warehouse_with_one_round()
+    rates = market.coming_round(con, "2026-27", 11, upcoming)
+    assert list(rates["fixture_id"]) == [101], "Arsenal v Man City is GW11; the reverse is GW12"
+    assert 0.8 < rates["xg_home"].iloc[0] < 2.2 and 0.8 < rates["xg_away"].iloc[0] < 2.2
+
+    path = tmp_path / "fixtures.csv"
+    upcoming.to_csv(path, index=False)
+    found, note = market.live_fixture_xg(con, "2026-27", 11, path=path, download=False)
+    assert len(found) == 1 and "1 of 2 fixtures" in note
+    missing, note = market.live_fixture_xg(
+        con, "2026-27", 11, path=tmp_path / "absent.csv", download=False
+    )
+    assert missing is None and "team model" in note
+

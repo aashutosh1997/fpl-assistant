@@ -765,10 +765,13 @@ def project(
     store: bool = False,
     flow: pd.DataFrame | None = None,
     flow_max_shift: float | None = None,
+    fixture_xg: pd.DataFrame | None = None,
 ) -> tuple[SimulationResult, pd.DataFrame, ProjectionModels]:
     """Project the next ``horizon`` gameweeks.
 
     Args:
+        fixture_xg: Expected goals replacing the team model's for some fixtures, such as the
+            coming round's from the betting market (:mod:`fplass.features.market`).
         store: Persist the projection so it can be scored once the gameweek is played. The weekly
             advisory path sets this; exploratory calls do not, to avoid filling the table with
             variations that were never acted on.
@@ -784,7 +787,8 @@ def project(
         raise ValueError(f"no gameweeks remain from {start}")
 
     player_matches, probabilities = build_projection_inputs(
-        con, models, gameweeks, availability=availability, flow=flow, flow_max_shift=flow_max_shift
+        con, models, gameweeks, availability=availability, flow=flow,
+        flow_max_shift=flow_max_shift, fixture_xg=fixture_xg,
     )
     log.info(
         "simulating gameweeks %d-%d: %d player-matches, %d draws",

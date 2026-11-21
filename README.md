@@ -543,8 +543,14 @@ kickoff, on 6,838 team-matches over nine seasons:
 it shows up both in the goals and in the players. Ownership carries a fainter copy of the same
 information. Whether the market's edge is worth 47 points a season, or 10, or 80, a nine-season
 replay of path totals cannot say; a test that pairs each decision at the same state, rather than
-whole seasons, would have the power. A free source for the coming round exists
-(football-data.co.uk's `fixtures.csv`, updated before each round), so it can be used live.
+whole seasons, would have the power.
+
+**Adopted for the coming round.** The forecast gain is unambiguous and the replay shows no harm,
+so `fpl plan` now takes the coming round's expected goals from the market
+(`fplass/features/market.py`): football-data.co.uk's `fixtures.csv`, fetched on every run, each
+match's prices turned into two scoring rates and recalibrated by the nine-season fit. The weeks
+after keep the team model's. The prices are usually out two or three days before a round; a
+plan made earlier says it used the model's goals. `--no-odds` turns it off.
 
 ### A learned policy, tested and not adopted
 

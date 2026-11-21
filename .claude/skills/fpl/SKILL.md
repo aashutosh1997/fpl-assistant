@@ -69,6 +69,10 @@ Useful options:
 - `--gameweek N` to plan a specific gameweek instead of the next one.
 - `--options 5` how many ranked options to show, each a different move this week. Roll is always
   listed as the reference even when it ranks lower.
+- `--no-odds` plans on the team model's goals alone. By default the coming round's expected goals
+  come from the betting market (football-data.co.uk's `fixtures.csv`), which beat the model in
+  all nine backtested seasons. The prices are usually out two or three days before the round;
+  a plan made earlier says it used the model's goals, so re-run it closer to the deadline.
 
 ## Other questions
 
