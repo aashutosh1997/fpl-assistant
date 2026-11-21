@@ -199,3 +199,134 @@ def test_the_signal_test_holds_out_whole_gameweeks_and_finds_a_planted_signal():
     assert summary.loc["calibrated", "folds"] == 8
     assert signal.verdict(summary, "elite", "rmse").startswith("signal")
     assert not signal.verdict(summary, "crowd", "rmse").startswith("signal")
+
+
+# ------------------------------------------------------------------ the gap to real managers
+
+
+def test_past_seasons_are_parsed_one_row_each():
+    payload = {
+        "past": [
+            {"season_name": "2023/24", "total_points": 2301, "rank": 250_000},
+            {"season_name": "2024/25", "total_points": 2455, "rank": 9_000},
+        ]
+    }
+    frame = crawl.parse_past(7, payload)
+    assert list(frame["season_name"]) == ["2023/24", "2024/25"]
+    assert frame.set_index("season_name").loc["2024/25", "rank"] == 9_000
+    assert crawl.parse_past(7, {"past": []}).empty
+
+
+def test_the_rank_curve_never_ranks_more_points_worse():
+    from fplass.study import gap
+
+    rng = np.random.default_rng(0)
+    points = rng.uniform(1800, 2600, 3000)
+    ranks = np.exp(20 - (points - 1800) / 60 + rng.normal(0, 0.3, 3000))
+    curve = gap.rank_curve(points, ranks)
+    assert np.all(np.diff(curve[1]) <= 0)
+    rank = gap.implied_rank(curve, 2300)
+    assert gap.points_at_rank(curve, rank) == pytest.approx(2300, abs=2)
+    assert np.isnan(gap.implied_rank(curve, 5000))
+    shares = gap.weighted_percentile_of(np.array([1.0, 2, 3, 4]), np.ones(4), 3)
+    assert shares == pytest.approx(0.625)
+
+
+def test_a_managers_components_add_up_and_a_blank_captain_passes_the_armband(tmp_path):
+    from fplass.study import gap
+
+    path = tmp_path / "managers.duckdb"
+    managers = store.connect_managers(path)
+    managers.register("_gw", pd.DataFrame({
+        "season": "2026-27", "entry": 1, "gw": [1, 2], "points": [60, 70],
+        "total_points": [56, 126], "overall_rank": [500, 400],
+        "event_transfers_cost": [4, 0], "points_on_bench": [5, 8], "chip": [None, "bboost"],
+    }))
+    managers.execute(
+        "INSERT INTO manager_gw (season, entry, gw, points, total_points, overall_rank, "
+        "event_transfers_cost, points_on_bench, chip) SELECT * FROM _gw"
+    )
+    managers.register("_picks", pd.DataFrame({
+        "season": "2026-27", "entry": 1, "gw": [1, 1, 2, 2], "element": [10, 11, 10, 11],
+        "slot": [1, 2, 1, 2], "multiplier": [2, 1, 2, 1],
+        "is_captain": [True, False, True, False], "is_vice_captain": [False, True, False, True],
+    }))
+    managers.execute("INSERT INTO manager_picks SELECT * FROM _picks")
+    managers.close()
+
+    con = duckdb.connect()
+    con.register("_scores", pd.DataFrame({
+        "season": "2026-27", "element": [10, 11, 10, 11], "gw": [1, 1, 2, 2],
+        "total_points": [8, 3, 0, 6], "minutes": [90, 90, 0, 90],
+    }))
+    con.execute("CREATE TABLE player_gw AS SELECT * FROM _scores")
+    store.attach_managers(con, path)
+    row = gap.manager_components(con, "2026-27", 2).iloc[0]
+    assert row["captain"] == 8 + 6  # the vice's six once the captain did not play
+    assert row["bench"] == 5  # nothing was left on the bench under the Bench Boost
+    assert row["total"] == row["squad"] + row["captain"] - row["hits"] == 126
+
+
+def test_the_season_table_weighs_cohorts_and_places_the_model_in_them():
+    from fplass.study import gap
+
+    managers = pd.DataFrame({
+        "entry": [1, 2, 3], "total": [500.0, 520.0, 560.0], "rank": [9000, 6000, 2000],
+        "gross": [508.0, 520.0, 568.0], "hits": [8.0, 0.0, 8.0], "captain": [60.0, 70.0, 80.0],
+        "bench": [30.0, 25.0, 20.0],
+    })
+    managers["squad"] = managers["gross"] - managers["captain"]
+    members = pd.DataFrame({"cohort": "prior10k", "entry": [1, 2, 3], "weight": [1.0, 1.0, 2.0]})
+    paper = {"total": 530.0, "gross": 534.0, "hits": 4.0, "captain": 64.0, "bench": 22.0,
+             "squad": 470.0}
+    curve = gap.rank_curve(managers["total"].to_numpy(float), managers["rank"].to_numpy(float))
+    table = gap.season_table(paper, managers, members, curve).set_index("who")
+    cohort = table.loc["last season top 10k"]
+    assert cohort["total"] == pytest.approx((500 + 520 + 2 * 560) / 4)
+    assert cohort["paper_percentile"] == pytest.approx(0.5)  # beats weights 1 + 1 of 4
+    assert cohort["total"] == pytest.approx(cohort["squad"] + cohort["captain"] - cohort["hits"])
+
+
+def test_a_cohort_captain_split_needs_half_its_managers_picks():
+    from fplass.study import gap
+
+    managers = pd.DataFrame({
+        "entry": [1, 2, 3], "total": [500.0, 520.0, 560.0], "rank": [9000, 6000, 2000],
+        "gross": [500.0, 520.0, 560.0], "hits": 0.0, "captain": [60.0, None, None],
+        "bench": 20.0,
+    })
+    managers["squad"] = managers["gross"] - managers["captain"]
+    members = pd.DataFrame({"cohort": "prior10k", "entry": [1, 2, 3], "weight": 1.0})
+    paper = {"total": 530.0, "gross": 530.0, "hits": 0.0, "captain": 64.0, "bench": 22.0,
+             "squad": 466.0}
+    curve = gap.rank_curve(managers["total"].to_numpy(float), managers["rank"].to_numpy(float))
+    cohort = gap.season_table(paper, managers, members, curve).set_index("who").loc[
+        "last season top 10k"
+    ]
+    assert cohort["with_captain"] == 1
+    assert np.isnan(cohort["captain"]) and np.isnan(cohort["squad"])
+    assert cohort["total"] == pytest.approx((500 + 520 + 560) / 3)
+
+
+def test_ownership_calibration_splits_by_band_and_flag():
+    from fplass.study import signal
+
+    rows = pd.DataFrame({
+        "gw": [2, 2, 2, 3, 3, 3],
+        "element": [1, 2, 3, 1, 2, 3],
+        "ep": [4.0, 4.0, 4.0, 4.0, 4.0, 4.0],
+        "p_full": [0.9, 0.9, 0.9, 0.9, 0.9, 0.3],
+        "elite_after": [0.6, 0.0, 0.03, 0.6, 0.0, 0.03],
+        "points": [8.0, 2.0, 4.0, 6.0, 4.0, 9.0],
+        "hour": [1, 1, 1, 1, 0, 0],
+    })
+    flags = pd.DataFrame({"gw": [2, 2, 2, 3, 3], "element": [1, 2, 3, 1, 2],
+                          "flagged": [False, False, True, False, False]})
+    table, weekly = signal.ownership_calibration(rows, flags)
+    by = table.set_index(["status", "band"])
+    assert by.loc[("fit", "20% or more"), "ratio"] == pytest.approx(14 / 8)
+    assert by.loc[("fit", "none"), "ratio"] == pytest.approx(6 / 8)
+    assert by.loc[("flagged", "under 5%"), "rows"] == 1  # element 3 in GW3 is not a likely starter
+    assert list(weekly.index) == [2, 3]
+    assert weekly.loc[2, "20% or more"] == pytest.approx(2.0)
+    assert any("weekly ratio" in line for line in signal.ownership_text(table, weekly))

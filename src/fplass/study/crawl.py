@@ -60,6 +60,9 @@ class CrawlConfig:
     workers: int = 8
     batch: int = 1_000
     stages: tuple[str, ...] = ("standings", "history", "transfers", "picks")
+    # Also read every gameweek's squad (lineup, captain, bench) for managers who finished last
+    # season inside this rank, not just their first and latest. None reads only those two.
+    picks_every_week_prior: int | None = None
     # Weekly refresh: read the top pages again but not the band, and refresh histories only for
     # managers whose decisions are studied (or who are new). A band manager who climbs into the
     # top 10,000 is found on the top pages.
@@ -169,6 +172,23 @@ def parse_history(entry: int, payload: dict, season: str) -> tuple[dict, pd.Data
         "past_top100k": sum(r <= 100_000 for r in ranks),
     }
     return summary, pd.DataFrame.from_records(rows)
+
+
+def parse_past(entry: int, payload: dict) -> pd.DataFrame:
+    """The entry's past seasons: final total and overall rank, one row each."""
+    rows = [
+        {
+            "entry": entry,
+            "season_name": p.get("season_name"),
+            "total_points": p.get("total_points"),
+            "rank": p.get("rank"),
+        }
+        for p in payload.get("past") or []
+        if p.get("season_name")
+    ]
+    return pd.DataFrame.from_records(
+        rows, columns=["entry", "season_name", "total_points", "rank"]
+    )
 
 
 def parse_transfers(entry: int, payload: list[dict], season: str) -> pd.DataFrame:
@@ -346,6 +366,16 @@ def crawl_leagues(con, fetcher: Fetcher, config: CrawlConfig) -> None:
 
 
 def crawl_histories(con, fetcher: Fetcher, config: CrawlConfig, gw: int) -> None:
+    # Managers with past seasons but none stored are read again once, whatever their
+    # history_gw: the past-season table came after the first crawls.
+    missing_past = {
+        r[0]
+        for r in con.execute(
+            "SELECT entry FROM manager_entries WHERE season = ? AND past_seasons > 0 "
+            "AND entry NOT IN (SELECT entry FROM manager_past)",
+            [config.season],
+        ).fetchall()
+    }
     todo = [
         r[0]
         for r in con.execute(
@@ -364,9 +394,10 @@ def crawl_histories(con, fetcher: Fetcher, config: CrawlConfig, gw: int) -> None
             ).fetchall()
         }
         todo = [e for e in todo if e in studied or e not in known]
-    log.info("history: %d managers to read", len(todo))
+    todo = sorted(set(todo) | missing_past)
+    log.info("history: %d managers to read (%d for past seasons)", len(todo), len(missing_past))
     for results in fetcher.run(fetcher.client.entry_history, todo, batch=config.batch, label="history"):
-        summaries, frames = [], []
+        summaries, frames, pasts = [], [], []
         for entry, payload in results:
             if payload is None:
                 continue
@@ -374,8 +405,13 @@ def crawl_histories(con, fetcher: Fetcher, config: CrawlConfig, gw: int) -> None
             summaries.append(summary)
             if not rows.empty:
                 frames.append(rows)
+            past = parse_past(entry, payload)
+            if not past.empty:
+                pasts.append(past)
         if frames:
             upsert(con, "manager_gw", pd.concat(frames, ignore_index=True), ("season", "entry"))
+        if pasts:
+            upsert(con, "manager_past", pd.concat(pasts, ignore_index=True), ("entry",))
         if summaries:
             staged = pd.DataFrame(summaries)
             con.register("_summary", staged)
@@ -464,7 +500,8 @@ def crawl_picks(con, fetcher: Fetcher, config: CrawlConfig, gw: int, members: li
 
     The first is the base the transfers are replayed on; the latest checks that replay and
     records the captain and bench. Run weekly, the latest accumulates into every gameweek.
-    Managers whose transfer list hit the endpoint's cap get every gameweek.
+    Managers whose transfer list hit the endpoint's cap get every gameweek, and so do those who
+    finished last season inside ``config.picks_every_week_prior`` when it is set.
     """
     started = dict(
         con.execute(
@@ -487,12 +524,21 @@ def crawl_picks(con, fetcher: Fetcher, config: CrawlConfig, gw: int, members: li
             [config.season, TRANSFER_CAP],
         ).fetchall()
     }
+    every_week = set(capped)
+    if config.picks_every_week_prior is not None:
+        every_week |= {
+            r[0]
+            for r in con.execute(
+                "SELECT entry FROM manager_entries WHERE season = ? AND past_rank_last <= ?",
+                [config.season, config.picks_every_week_prior],
+            ).fetchall()
+        }
     todo = []
     for entry in members:
         first = started.get(entry)
         if first is None:
             continue
-        weeks = range(first, gw + 1) if entry in capped else sorted({first, gw})
+        weeks = range(first, gw + 1) if entry in every_week else sorted({first, gw})
         for g in weeks:
             if g <= gw and (entry, g) not in have:
                 todo.append((entry, g))

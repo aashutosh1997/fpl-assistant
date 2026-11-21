@@ -393,6 +393,140 @@ def backtest_components(
     typer.echo(f"rows: {path}")
 
 
+@backtest_app.command("tails")
+def backtest_tails(
+    seasons: str = typer.Option(
+        "all", help="Comma-separated seasons, or 'all': the replayed ones and this one so far."
+    ),
+    draws: int = typer.Option(5000, help="Monte Carlo draws per deadline."),
+    workers: int = typer.Option(1, help="Seasons built in parallel processes."),
+    refresh: bool = typer.Option(False, help="Rebuild seasons that already have a file."),
+) -> None:
+    """Whether the chances of returns and hauls are right, not just the averages.
+
+    Replays every deadline for its own week, keeps each player's chance of every score, and
+    checks P(6+) and P(10+) against what happened, the spread of the whole distribution, and
+    captaincy by mean against captaincy by ceiling. Writes data/backtest/tails_*.csv.
+    """
+    from .backtest import panel as panel_module
+    from .backtest import tails as tails_module
+    from .ingest.sources import CURRENT_SEASON
+    from .ingest.warehouse import connect
+    from .paths import BACKTEST
+
+    con = connect(read_only=True)
+    try:
+        chosen = (
+            [*panel_module.panel_seasons(con), CURRENT_SEASON]
+            if seasons == "all"
+            else [s.strip() for s in seasons.split(",")]
+        )
+    finally:
+        con.close()
+
+    paths = tails_module.build(chosen, n_draws=draws, workers=workers, refresh=refresh)
+    con = connect(read_only=True)
+    try:
+        frame = tails_module.scored(con, paths)
+    finally:
+        con.close()
+    text, tables = tails_module.report(frame)
+    BACKTEST.mkdir(parents=True, exist_ok=True)
+    for name, table in tables.items():
+        table.to_csv(BACKTEST / f"tails_{name}.csv", index=True)
+    typer.echo(text)
+    typer.echo(f"tables: {BACKTEST}/tails_*.csv")
+
+
+@backtest_app.command("ownership")
+def backtest_ownership(
+    write_panel: bool = typer.Option(
+        False, help="Also write panel.5own: each season tilted by the layer fitted without it."
+    ),
+) -> None:
+    """Whether the crowd's ownership improves the projection, nine seasons held out.
+
+    Fits ``ep * exp(b0 + b1 log share)`` per horizon on eight seasons and scores the ninth
+    against the projection recalibrated the same way. With --write-panel, replay the result with
+    `fpl backtest manager --panel-version panel.5own` to see what it is worth in points.
+    """
+    import pandas as pd
+
+    from .backtest import ownership as ownership_module
+    from .backtest import panel as panel_module
+    from .ingest.warehouse import connect
+    from .paths import BACKTEST
+
+    con = connect(read_only=True)
+    try:
+        seasons = [
+            s for s in panel_module.panel_seasons(con)
+            if (ownership_module.PANEL / f"{s}.{panel_module.PANEL_VERSION}.parquet").exists()
+        ]
+        rows = pd.concat([ownership_module.load_rows(con, s) for s in seasons], ignore_index=True)
+        results, layers = ownership_module.held_out(rows)
+        table = ownership_module.bands(rows, layers)
+        if write_panel:
+            for season, layer in layers.items():
+                ownership_module.write_adjusted_panel(con, season, layer)
+    finally:
+        con.close()
+    BACKTEST.mkdir(parents=True, exist_ok=True)
+    results.to_csv(BACKTEST / "ownership_held_out.csv", index=False)
+    typer.echo(ownership_module.report(results, table))
+
+
+@backtest_app.command("odds")
+def backtest_odds(
+    download: bool = typer.Option(True, help="Fetch any season's odds file not yet on disk."),
+    workers: int = typer.Option(1, help="Seasons fitted in parallel processes."),
+    build_panel: bool = typer.Option(
+        False, help="Also write panel.5mkt: the deadline week re-simulated on the market's goals."
+    ),
+) -> None:
+    """Whether the betting market knows a match's goals better than the team model.
+
+    Reads football-data.co.uk's Premier League odds (data/raw/odds/), turns each match's prices
+    into expected goals, and scores them against the team model's, nine seasons held out. With
+    --build-panel, replay the result with `fpl backtest manager --panel-version panel.5mkt`.
+    """
+    import httpx
+    import pandas as pd
+
+    from .backtest import odds as odds_module
+    from .backtest import panel as panel_module
+    from .ingest.warehouse import connect
+    from .paths import BACKTEST
+
+    con = connect(read_only=True)
+    try:
+        seasons = panel_module.panel_seasons(con)
+    finally:
+        con.close()
+    for season in seasons:
+        path = odds_module.ODDS_DIR / season / "E0.csv"
+        if download and not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            response = httpx.get(
+                odds_module.source_url(season), follow_redirects=True, timeout=60,
+                headers={"User-Agent": "fplass"},
+            )
+            response.raise_for_status()
+            path.write_bytes(response.content)
+    market = pd.concat(
+        [odds_module.market_rates(odds_module.load_odds(s)) for s in seasons], ignore_index=True
+    )
+    model = odds_module.model_rates(seasons, workers=workers)
+    frame = odds_module.team_matches(model, market)
+    results = odds_module.held_out(frame)
+    BACKTEST.mkdir(parents=True, exist_ok=True)
+    results.to_csv(BACKTEST / "odds_held_out.csv", index=False)
+    typer.echo(odds_module.report(results, frame))
+    if build_panel:
+        for out in odds_module.build_market_panels(frame, seasons, workers=workers):
+            typer.echo(f"wrote {out}")
+
+
 @backtest_app.command("score")
 def backtest_score(
     seasons: str = typer.Option("all", help="Comma-separated seasons, or 'all'."),
@@ -633,6 +767,9 @@ def study_crawl(
     incremental: bool = typer.Option(
         False, help="Weekly refresh: top pages, and only the studied managers' histories."
     ),
+    picks_every_week_prior: int = typer.Option(
+        None, help="Read every gameweek's squad for managers last season inside this rank."
+    ),
 ) -> None:
     """Collect the top managers' histories, transfers and squads into data/warehouse/managers.duckdb.
 
@@ -655,6 +792,7 @@ def study_crawl(
         workers=workers,
         stages=tuple(s.strip() for s in stages.split(",") if s.strip()),
         incremental=incremental,
+        picks_every_week_prior=picks_every_week_prior,
     )
     summary = crawl(config)
     for key, value in summary.items():
@@ -710,6 +848,66 @@ def study_report(
         typer.echo(report_module.build(con, season, _me().get("entry_id")))
     finally:
         con.close()
+
+
+@study_app.command("gap")
+def study_gap(
+    season: str = typer.Option("2026-27", help="Season."),
+    gameweek: int = typer.Option(None, help="Compare up to this gameweek (default: last read)."),
+    standings: bool = typer.Option(
+        True, help="Read a few deep pages of the overall standings for the rank curve."
+    ),
+    managers_db: str = typer.Option(None, help="A managers database other than the default."),
+) -> None:
+    """The model against real managers: this season by component, and past seasons by rank."""
+    import pandas as pd
+
+    from .api import FPLClient
+    from .paths import BACKTEST
+    from .study import gap as gap_module
+    from .study.crawl import gameweeks_now
+
+    con = _study_connection(managers_db)
+    try:
+        last = gameweek or con.execute(
+            "SELECT max(history_gw) FROM m.manager_entries WHERE season = ?", [season]
+        ).fetchone()[0]
+        trace = gap_module.paper_manager(con, season, last)
+        managers = gap_module.manager_components(con, season, last)
+        members = gap_module.cohort_members(con, season, last, _me().get("entry_id"))
+        curve_points = managers[["total", "rank"]]
+        average = None
+        if standings:
+            with FPLClient() as client:
+                events = {e["id"]: e for e in client.bootstrap()["events"]}
+                average = float(
+                    sum(events[g].get("average_entry_score") or 0 for g in range(1, last + 1))
+                )
+                finished, started = gameweeks_now(client)
+                if finished == started == last:
+                    deep = gap_module.deep_standings(client)
+                    curve_points = pd.concat([curve_points, deep], ignore_index=True)
+                else:
+                    typer.echo(
+                        f"(GW{started} is under way, so the standings no longer show GW{last} "
+                        "totals; the rank curve uses the crawled managers only)"
+                    )
+        curve = gap_module.rank_curve(
+            curve_points["total"].to_numpy(float), curve_points["rank"].to_numpy(float)
+        )
+        table = gap_module.season_table(
+            gap_module.paper_components(trace), managers, members, curve, average
+        )
+        past = gap_module.past_table(con, gap_module.paper_seasons())
+    finally:
+        con.close()
+
+    BACKTEST.mkdir(parents=True, exist_ok=True)
+    table.to_csv(BACKTEST / f"study_gap_{season}.csv", index=False)
+    trace.to_csv(BACKTEST / f"study_gap_paper_{season}.csv", index=False)
+    if not past.empty:
+        past.to_csv(BACKTEST / "study_gap_past.csv", index=False)
+    typer.echo(gap_module.format_report(season, last, table, trace, past))
 
 
 @study_app.command("signal")

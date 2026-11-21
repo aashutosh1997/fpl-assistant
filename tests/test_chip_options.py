@@ -116,3 +116,24 @@ def test_the_default_policy_reads_the_measured_thresholds(con):
 
     missing = PolicyConfig.parse("chip_gains=/nowhere/gains.csv")
     assert missing.thresholds(windows, "2026-27") is None, "no file: flat floors"
+
+
+def test_chips_that_expire_together_each_get_a_week():
+    """Two chips held into a window's last week cannot both be played there."""
+    from fplass.optimise import chips as chips_module
+    from fplass.optimise import milp
+
+    halves = [(1, 19), (20, 38)]
+    windows = milp.ChipWindows(windows={"bboost": list(halves), "3xc": list(halves)})
+
+    def by_weeks_left(chip, gameweek):
+        stop = 19 if gameweek <= 19 else 38
+        return 0.0 if gameweek >= stop else 10.0
+
+    held = chips_module.crowded_floor(by_weeks_left, windows, set())
+    assert held("3xc", 18, 0) == 0.0, "the Bench Boost needs GW19, so GW18 is the last chance"
+    assert held("3xc", 17) == 10.0
+    one_left = chips_module.crowded_floor(by_weeks_left, windows, {"bboost:0"})
+    assert one_left("3xc", 18, 0) == 10.0
+    assert one_left("3xc", 19, 0) == 0.0
+    assert held("3xc", 25, 1) == 10.0, "the second window is not crowded yet"

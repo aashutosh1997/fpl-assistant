@@ -64,9 +64,12 @@ def build_rows(inputs: Inputs, panel: pd.DataFrame, cohort: str) -> pd.DataFrame
     flows = cohorts_module.cohort_flows(
         inputs.members[inputs.members["cohort"] == cohort], inputs.squads, inputs.chips
     )
-    flows = flows.rename(columns={"net": "elite_net", "own_before": "elite_own"})
-    rows = rows.merge(flows[["gw", "element", "elite_net", "elite_own"]], on=["gw", "element"], how="left")
-    rows[["elite_net", "elite_own"]] = rows[["elite_net", "elite_own"]].fillna(0.0)
+    flows = flows.rename(
+        columns={"net": "elite_net", "own_before": "elite_own", "own_after": "elite_after"}
+    )
+    elite = ["elite_net", "elite_own", "elite_after"]
+    rows = rows.merge(flows[["gw", "element", *elite]], on=["gw", "element"], how="left")
+    rows[elite] = rows[elite].fillna(0.0)
 
     crowd = inputs.crowd.sort_values(["element", "gw"]).copy()
     crowd["previous"] = crowd.groupby("element")["selected"].shift()
@@ -195,3 +198,69 @@ def verdict(summary: pd.DataFrame, variant: str, metric: str) -> str:
     if gain < -2 * se:
         return f"worse: {gain:.4f} (SE {se:.4f}), better in {int(up)} of {int(folds)} weeks"
     return f"no clear signal: {gain:+.4f} (SE {se:.4f}), better in {int(up)} of {int(folds)} weeks"
+
+
+# Shares of the cohort holding a player after the deadline's transfers.
+OWNERSHIP_BANDS = (-1e-9, 0.0, 0.05, 0.2, 1.01)
+OWNERSHIP_LABELS = ("none", "under 5%", "5-20%", "20% or more")
+
+
+def ownership_calibration(
+    rows: pd.DataFrame, flags: pd.DataFrame, *, min_p_full: float = 0.5
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Actual over projected points by how much of the cohort held the player.
+
+    A plain description, not a held-out test: if the projection were all a manager could know,
+    every band would sit near one. Rows are likely starters (``p_full`` at least ``min_p_full``),
+    split by whether the player was flagged at the deadline, since the study panel cannot see
+    flags and the cohort can.
+
+    Returns the band table, and per gameweek the ratio in each band (for a weekly SE).
+    """
+    frame = rows[rows["p_full"] >= min_p_full].copy()
+    if not flags.empty:
+        marks = flags[["gw", "element", "flagged"]].astype({"gw": int, "element": int})
+        frame = frame.merge(marks, on=["gw", "element"], how="left")
+    else:
+        frame["flagged"] = np.nan
+    frame["status"] = np.where(
+        frame["flagged"].isna(), "unknown", np.where(frame["flagged"] == True, "flagged", "fit")  # noqa: E712
+    )
+    frame["band"] = pd.cut(frame["elite_after"], OWNERSHIP_BANDS, labels=OWNERSHIP_LABELS)
+    table = (
+        frame.groupby(["status", "band"], observed=True)
+        .agg(rows=("points", "size"), projected=("ep", "sum"), actual=("points", "sum"),
+             hour=("hour", "mean"), p_full=("p_full", "mean"))
+        .reset_index()
+    )
+    table["ratio"] = table["actual"] / table["projected"]
+    weekly = (
+        frame[frame["status"] == "fit"]
+        .groupby(["gw", "band"], observed=True)
+        .apply(lambda g: g["points"].sum() / g["ep"].sum(), include_groups=False)
+        .unstack("band")
+    )
+    return table, weekly
+
+
+def ownership_text(table: pd.DataFrame, weekly: pd.DataFrame) -> list[str]:
+    """The ownership calibration as report lines."""
+    lines = ["  Actual over projected, likely starters, by share of the cohort holding the player:"]
+    lines.append(f"  {'':<10}{'band':<14}{'rows':>6}{'projected':>11}{'actual':>8}{'ratio':>7}"
+                 f"{'60+ min':>9}{'p_full':>8}")
+    for r in table.itertuples():
+        lines.append(
+            f"  {r.status:<10}{r.band:<14}{r.rows:>6}{r.projected:>11.0f}{r.actual:>8.0f}"
+            f"{r.ratio:>7.2f}{r.hour:>9.2f}{r.p_full:>8.2f}"
+        )
+    for band in weekly.columns:
+        values = weekly[band].dropna()
+        if len(values) < 2:
+            continue
+        se = values.std(ddof=1) / np.sqrt(len(values))
+        lines.append(
+            f"  fit, {band}: weekly ratio {values.mean():.2f} (SE {se:.2f}), above one in "
+            f"{int((values > 1).sum())} of {len(values)} weeks"
+        )
+    return lines
+

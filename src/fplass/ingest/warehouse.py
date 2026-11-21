@@ -12,6 +12,7 @@ view that structurally cannot leak, and point all training code at that.
 
 from __future__ import annotations
 
+import functools
 import logging
 from contextlib import contextmanager
 from pathlib import Path
@@ -256,6 +257,36 @@ CREATE TABLE IF NOT EXISTS projection_panel (
     PRIMARY KEY (season, as_of_gw, target_gw, element)
 );
 """
+
+
+@contextmanager
+def single_threaded(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
+    """Run the queries inside on one thread, so their sums come out the same on every run.
+
+    DuckDB aggregates in parallel and adds the partial sums in whatever order the threads
+    finish, so a sum can differ in its last bit from one run to the next. The strength fit
+    magnifies that to the fifth decimal of a team's expected goals, and the simulation magnifies
+    it again: one goal drawn differently shifts the random stream for every draw after it. Two
+    identical `fpl plan` runs moved player projections by up to 0.3 points. One thread costs about
+    a second on a live projection.
+    """
+    before = con.execute("SELECT current_setting('threads')").fetchone()[0]
+    con.execute("SET threads TO 1")
+    try:
+        yield
+    finally:
+        con.execute(f"SET threads TO {int(before)}")
+
+
+def single_threaded_queries(func):
+    """Decorate a function whose first argument is a connection to run it on one thread."""
+
+    @functools.wraps(func)
+    def wrapper(con, *args, **kwargs):
+        with single_threaded(con):
+            return func(con, *args, **kwargs)
+
+    return wrapper
 
 
 def connect(path: Path | str = DB_PATH, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:

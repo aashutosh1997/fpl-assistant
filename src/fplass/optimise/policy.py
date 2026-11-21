@@ -49,6 +49,14 @@ class PolicyConfig:
     wildcard_candidates: int = 1
     # A backstop only: the solver stops on the MIP gap, so replays are load-independent.
     solver_time_limit: int = 90
+    # The game's rules a replayed season is played under (see fplass.backtest.rules): "current"
+    # (2026-27's, for tuning the planner) or "season" (its own, for comparing with real managers).
+    rules: str = "current"
+    # Lower a chip's floor for the weeks other held chips expiring with it will need, so two
+    # chips held into a window's last week are not left to fight over it (chips.crowded_floor).
+    # Without it the replay lost seven Triple Captains in nine seasons; with it none, for +1
+    # point a season (SE 21): a defect fixed, not a gain measured.
+    crowded_chips: bool = True
 
     @classmethod
     def parse(cls, spec: str | None) -> PolicyConfig:
@@ -67,7 +75,9 @@ class PolicyConfig:
                 floors[chip] = float(raw)
                 continue
             current = getattr(config, key)
-            if current is None:
+            if isinstance(current, bool):
+                setattr(config, key, raw.lower() in ("1", "true", "yes"))
+            elif current is None:
                 setattr(config, key, raw if key in ("chip_gains",) else float(raw))
             else:
                 setattr(config, key, type(current)(raw))
@@ -106,6 +116,10 @@ class PolicyConfig:
             parts.append("floors=" + "-".join(f"{k}{v:g}" for k, v in sorted(self.chip_floors.items())))
         if self.chip_rule != "floors":
             parts.append(f"chips={self.chip_rule}")
+        if self.rules != default.rules:
+            parts.append(f"rules={self.rules}")
+        if self.crowded_chips != default.crowded_chips:
+            parts.append(f"crowded_chips={self.crowded_chips}")
         return ",".join(parts) or "default"
 
     def projection_horizon(self) -> int:

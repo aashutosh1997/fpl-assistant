@@ -218,4 +218,6 @@ def build_signal(con, season: str, me: int, cohorts: tuple[str, ...] = ("prior50
         for variant in ("crowd", "elite", "both"):
             lines.append(f"  {variant:<6} points: {signal_module.verdict(summary, variant, 'rmse')}")
             lines.append(f"  {variant:<6} minutes: {signal_module.verdict(summary, variant, 'brier')}")
+        table, weekly = signal_module.ownership_calibration(rows, inputs.flags)
+        lines += signal_module.ownership_text(table, weekly)
     return "\n".join(lines)

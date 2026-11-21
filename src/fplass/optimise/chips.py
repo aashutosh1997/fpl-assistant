@@ -319,6 +319,48 @@ def value_wildcard(
     return rows
 
 
+def crowded_floor(
+    floor_for: Callable[[str, int], float],
+    chip_windows: ChipWindows,
+    chips_used: set[str],
+) -> Callable[..., float]:
+    """A chip's floor with the weeks that other held chips will need taken out.
+
+    A continuation floor prices holding a chip for a better week later in its window, as if every
+    later week were free for it. But only one chip can be played a week, so each other chip still
+    held that expires at the same deadline needs one of those weeks. Without this, two chips held
+    into the last week of a window both see a floor of nothing there, one is played and the other
+    is lost: replayed under 2026-27's rules, the planner lost seven Triple Captains in nine seasons,
+    each to a Bench Boost in the window's final week.
+
+    The floor is read as if ``gameweek`` were later by the number of other unplayed instances that
+    are legal now and expire with this one, capped at the deadline.
+    """
+
+    def floor(chip: str, gameweek: int, window: int | None = None) -> float:
+        spans = chip_windows.windows.get(chip, [])
+        if window is None:
+            open_windows = [
+                w for w in chip_windows.legal(chip, gameweek) if f"{chip}:{w}" not in chips_used
+            ]
+            if not open_windows:
+                return floor_for(chip, gameweek)
+            window = min(open_windows, key=lambda w: spans[w][1])
+        stop = spans[window][1]
+        others = sum(
+            1
+            for name, instances in chip_windows.windows.items()
+            for index, (start, end) in enumerate(instances)
+            if (name, index) != (chip, window)
+            and f"{name}:{index}" not in chips_used
+            and start <= gameweek <= end
+            and end == stop
+        )
+        return floor_for(chip, min(gameweek + others, stop))
+
+    return floor
+
+
 def build_roadmap(
     con,
     samples: np.ndarray,
@@ -334,6 +376,7 @@ def build_roadmap(
     wildcard_candidates: int = 3,
     solver_time_limit: int = 60,
     solve_options: dict | None = None,
+    crowding: bool = False,
 ) -> ChipRoadmap:
     """Value every chip in every legal gameweek and pick a schedule.
 
@@ -351,6 +394,8 @@ def build_roadmap(
         solve_options: Extra keyword arguments for the wildcard solves (bench weight, banked
             transfer value, terminal value), so a chip is valued under the same economy the
             plan is.
+        crowding: Lower each floor for the weeks other held chips expiring with it will need
+            (:func:`crowded_floor`).
 
     Returns:
         A :class:`ChipRoadmap`.
@@ -366,6 +411,13 @@ def build_roadmap(
 
         def floor_for(chip: str, gameweek: int) -> float:
             return floors.get(chip, 0.0)
+
+    if crowding:
+        floor = crowded_floor(floor_for, chip_windows, state.chips_used)
+    else:
+
+        def floor(chip: str, gameweek: int, window: int | None = None) -> float:
+            return floor_for(chip, gameweek)
 
     horizon = [int(g) for g in gameweeks]
     squad = baseline.squads.get(horizon[0], [])
@@ -437,7 +489,7 @@ def build_roadmap(
     used_instances: set[tuple[str, int]] = set()
     for _, row in valuations.sort_values("mean_gain", ascending=False).iterrows():
         chip, gw, window = row["chip"], int(row["gameweek"]), int(row["window"])
-        if row["mean_gain"] < floor_for(chip, gw):
+        if row["mean_gain"] < floor(chip, gw, window):
             continue
         if gw in schedule or (chip, window) in used_instances:
             continue

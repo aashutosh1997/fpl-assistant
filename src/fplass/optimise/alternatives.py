@@ -34,8 +34,8 @@ import numpy as np
 import pandas as pd
 
 from . import league as league_module
-from .chips import CHIP_LABELS, DEFAULT_MIN_GAIN
-from .milp import HIT_COST, Plan, SquadState
+from .chips import CHIP_LABELS, DEFAULT_MIN_GAIN, crowded_floor
+from .milp import HIT_COST, ChipWindows, Plan, SquadState
 
 # Solver statuses that carry a usable plan ("Not Solved" is HiGHS stopping on its clock with an
 # incumbent in hand).
@@ -284,12 +284,14 @@ def chip_calls(
     gameweek: int,
     chips_used: set[str],
     schedule: dict[int, str] | None = None,
+    chip_windows: ChipWindows | None = None,
 ) -> pd.DataFrame:
     """How close each chip still held is to being worth playing, from the roadmap's valuations.
 
     One row per chip instance legal somewhere in the horizon: its gain in the coming gameweek
     (mean and 90th percentile, when it is legal then), the floor it has to clear there — the
-    expected value of holding it for a better week — and its best week in the horizon.
+    expected value of holding it for a better week — and its best week in the horizon. Given the
+    windows, the floors are the roadmap's: lowered for the weeks other held chips will need.
     """
     columns = [
         "chip", "label", "window", "now_mean", "now_upside", "now_floor", "short_by",
@@ -306,6 +308,11 @@ def chip_calls(
             return float(floors.get(chip, DEFAULT_MIN_GAIN.get(chip, 0.0)))
 
     scheduled = {chip: gw for gw, chip in (schedule or {}).items()}
+    crowded = crowded_floor(floor, chip_windows, chips_used) if chip_windows is not None else None
+
+    def floor_at(chip: str, gw: int, window: int) -> float:
+        return crowded(chip, gw, window) if crowded is not None else floor(chip, gw)
+
     rows = []
     for (chip, window), group in valuations.groupby(["chip", "window"], sort=False):
         if f"{chip}:{int(window)}" in chips_used:
@@ -313,7 +320,7 @@ def chip_calls(
         now = group[group["gameweek"] == gameweek]
         best = group.loc[group["mean_gain"].idxmax()]
         now_mean = float(now["mean_gain"].iloc[0]) if len(now) else float("nan")
-        now_floor = float(floor(chip, gameweek)) if len(now) else float("nan")
+        now_floor = float(floor_at(chip, gameweek, int(window))) if len(now) else float("nan")
         rows.append(
             {
                 "chip": chip,
@@ -325,7 +332,7 @@ def chip_calls(
                 "short_by": now_floor - now_mean,
                 "best_gameweek": int(best["gameweek"]),
                 "best_mean": float(best["mean_gain"]),
-                "best_floor": float(floor(chip, int(best["gameweek"]))),
+                "best_floor": float(floor_at(chip, int(best["gameweek"]), int(window))),
                 "scheduled": scheduled.get(chip),
                 "note": str(now["note"].iloc[0]) if len(now) and "note" in now else "",
             }

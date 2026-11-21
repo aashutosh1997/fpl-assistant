@@ -48,9 +48,16 @@ python -m fplass.cli calibrate                   # score past projections, refit
 python -m fplass.cli backtest panel --workers 4    # as-of projections for every past deadline
 python -m fplass.cli backtest score                # the pipeline's accuracy, season by horizon
 python -m fplass.cli backtest manager --workers 4  # play each season with the planner, in points
+python -m fplass.cli backtest manager --panel-version panel.5 --workers 9 --config rules=season
+                                                   # ...under each season's own chips and transfers
 python -m fplass.cli backtest options              # what a transfer, the bank and the bench are worth
 python -m fplass.cli backtest chips                # chip timing: floors vs continuation vs hindsight
 python -m fplass.cli backtest revisions            # how far projections move week to week
+python -m fplass.cli backtest tails --workers 8    # are the chances of returns and hauls right
+python -m fplass.cli backtest ownership            # does the crowd's ownership sharpen the projection
+python -m fplass.cli backtest odds --workers 9     # does the betting market know the goals better
+python -m fplass.cli study gap                     # the planner against real managers, by rank
+python -m fplass.cli study signal                  # do top managers' holdings predict model misses
 ```
 
 Your team id is the number in your `fantasy.premierleague.com/entry/<ID>/` URL. Everything uses
@@ -318,6 +325,227 @@ the base minutes model — a logistic on its log-odds and the two flows — impr
 Brier score in all ten seasons by 2–4.5%, with coefficients stable to two decimals across
 seasons. It is applied to the deadline's own gameweek, in the replay and live.
 
+### Who returns: the whole distribution, not just the mean
+
+Mini-leagues are decided by who returns in a week, and every figure above is about means.
+`fpl backtest tails` replays all 351 deadlines of the ten seasons again for the deadline week
+alone, keeping each player's chance of every score, and checks them against 227,826
+player-weeks. For likely starters (an hour at 50% or better):
+
+| Predicted | P(6+) predicted | P(6+) observed | | P(10+) predicted | P(10+) observed |
+|---|---|---|---|---|---|
+| 2–5% | 3.9% | 4.4% | | 3.3% | 3.4% |
+| 5–10% | 7.7% | 7.1% | | 7.0% | 6.3% |
+| 10–15% | 12.5% | 12.3% | | 12.1% | 10.5% |
+| 20–30% | 24.6% | 24.8% | | 23.7% | 24.5% |
+| 30–40% | 34.2% | 34.4% | | 34.2% | 31.3% |
+| 50–70% | 56.7% | 55.8% | | | |
+
+- **The chances are right.** A return comes as often as the model says, within a point in
+  every bin with data. Hauls are overstated by about a tenth in the 5–15% band.
+- **The spread is right too.** The PIT deciles run 0.095–0.114, close to flat. The one lean is
+  slightly more blanks than forecast: 3.6% of likely starters score below their P10 against
+  2.8% forecast, the minutes bias already found for defenders. Scores above P90 come 7.9% of
+  the time against 8.2%.
+- **But a return is barely predictable beyond position.** The Brier skill over each position's
+  base rate is 6–9% for a return and 2–6% for a haul. This is how much of a week is luck.
+- **Captaincy on the ceiling does not help.** Among each deadline's fifteen best means, the
+  captain by mean scored 7.35, by highest P(10+) 7.27 (−0.08, SE 0.12), by highest P90 7.41
+  (+0.06, SE 0.10). The best of the fifteen scored 15.0 on average. That gap of 7.7 points a
+  week is what no forecast of these inputs closes.
+
+Given what it knows, the model is not missing who hauls: its odds of a haul are honest, and the
+odds themselves are long. Ranking two moves 0.6 points apart is ranking a coin toss, which the
+options table says through its robustness column. Whether it knows enough is the next section.
+
+### Each season under its own rules
+
+Until this pass the replay played every past season under 2026-27's rules. That is the right test
+for tuning the planner, which will play under those rules, but not for setting its totals beside
+real managers', and two of its rules were wrong. `fpl backtest manager` now takes
+`--config rules=season` (`fplass/backtest/rules.py`, with sources), and the default is fixed:
+
+- **A Wildcard or Free Hit week gained a free transfer in the replay and the planner.** In the
+  game the balance is kept but does not grow that week; the live advisor already counted it that
+  way from FPL's own history. The replay was handing out about seven transfers a season that do
+  not exist.
+- **2019-20 lost its second-half chips.** Its gameweeks after the Covid break are numbered 39–47,
+  outside a window that ended at 38, so no chip could be played after GW29.
+
+Under each season's own rules: two banked transfers until 2023-24 (five since), with a Wildcard
+or Free Hit wiping them; one Free Hit, Bench Boost and Triple Captain until 2025-26 (plus 2021-22's
+extra Free Hit); each season's first-Wildcard deadline; the free-transfer weeks of the 2019-20
+restart and the 2022-23 World Cup break; and 2025-26's top-up to five for AFCON.
+
+| panel.5, banked 3.0 | Points a season | Hits a season | vs the line above |
+|---|---|---|---|
+| 2026-27 rules, as before (phantom transfers) | 2,275 | 3.3 | |
+| **2026-27 rules, fixed: the new baseline** | **2,245** | 1.7 | −30 (SE 20, up in 2 of 9) |
+| Each season's own rules | 2,189 | 19.4 | −56 (SE 21, up in 2 of 9) |
+| Each season's own rules, with the chip fix below | 2,193 | 18.8 | |
+
+The planner pays for the rules it was tuned without: capped at two banked transfers, it pays 19
+points of hits a season against 2.
+
+**The banked price, re-run on the fixed rules, no longer separates two from three.** The table
+above says three beats two by 40 a season (SE 17, seven seasons of nine). With the phantom
+transfers gone:
+
+| panel.5, 2026-27 rules fixed | Points a season | vs 3.0 | Hits a season |
+|---|---|---|---|
+| Banked transfer 2.0 | 2,239 | −6 (SE 29, up in 4 of 9) | 13.4 |
+| **Banked transfer 3.0** | **2,245** | | 1.7 |
+| Banked transfer 4.0 | 2,201 | −44 (SE 26, up in 3 of 9) | 3.7 |
+
+Three stays the default because it takes a seventh of the hits for the same points, not because
+it scores more. The decay schedules and the learned policy were measured with the phantom
+transfers and have not been re-run.
+
+**The planner lost a chip in most seasons.** The continuation floors price holding a chip for a
+better week later in its window, as if every later week were free for it. Only one chip can be
+played a week, so a Bench Boost and a Triple Captain held into GW19 both saw a floor of nothing
+there, the Boost took the week and the Captain was lost: seven Triple Captains in nine seasons.
+`chips.crowded_floor` now reads each chip's floor as if the window were shorter by the weeks the
+other held chips expiring with it will need. Every one of the eighteen Triple Captains is played,
+for +1 point a season (SE 21, up in 5 of 9): about 0.8 of a Triple Captain recovered, worth
+perhaps 6 points, which the replay cannot see through its noise. It is on by default as a defect
+fixed, not a gain measured (`crowded_chips`; the default baseline is now 2,246).
+
+**One season's total is noisy in a way no model change can fix.** The 2025-26 replays under 2026-27
+rules and under 2025-26's own rules are identical until GW14, where the only difference (the AFCON
+top-up two weeks later) changes one transfer. The paths never rejoin, and the totals end 170
+points apart. Two planners that differ in a detail differ by about 60 points a season (SD of the
+paired differences), so a single replayed season carries roughly ±40 points of path noise. This
+season's paper manager moved from 496 to 538 after ten gameweeks on the transfer fix alone.
+
+### Against real managers
+
+`fpl study gap` sets the replayed planner (the "paper manager") beside real managers. For past
+seasons it reads the final total and overall rank of every season in each crawled manager's
+history: 67,456 managers, 20,000 to 66,000 records a season, reaching ranks 6–13M. From these it
+builds each season's points-to-rank curve, and places the replay under that season's own rules
+(with the chip fix above) on it.
+
+| Season | Paper manager | Implied rank | Top 10k took | Top 100k | Top 1M | Behind top 10k |
+|---|---|---|---|---|---|---|
+| 2017-18 | 2,063 | 711k | 2,314 | 2,213 | 2,022 | −251 |
+| 2018-19 | 2,146 | 522k | 2,385 | 2,269 | 2,082 | −239 |
+| 2019-20 | 2,045 | 1.4M | 2,359 | 2,266 | 2,090 | −314 |
+| 2020-21 | 2,225 | 749k | 2,492 | 2,392 | 2,187 | −267 |
+| 2021-22 | 2,307 | 629k | 2,626 | 2,505 | 2,233 | −319 |
+| 2022-23 | 2,268 | 1.9M | 2,606 | 2,528 | 2,355 | −338 |
+| 2023-24 | 2,376 | 482k | 2,573 | 2,486 | 2,304 | −197 |
+| 2024-25 | 2,348 | 995k | 2,599 | 2,512 | 2,347 | −251 |
+| 2025-26 | 1,959 | 4.8M | 2,398 | 2,327 | 2,191 | −439 |
+
+- **The paper manager typically finishes around 750k, about 270 points short of the top 10k.**
+  That is an ordinary good season, not an elite one, and with ±40 points of path noise each
+  season's rank is loose: 40 points near the top-1M line is worth hundreds of thousands of places.
+- **Every chip is played in every season**, now that held chips no longer compete for the last
+  week of their window (above). Before that fix the 2019-20 Triple Captain went unplayed.
+
+This season, after GW10 (the paper manager under 2026-27's fixed rules):
+
+| | Points | Captain | Bench left | Overall rank |
+|---|---|---|---|---|
+| Last season's top 10k (763 managers, weighted) | 701 | 81 | 100 | 99k (median) |
+| Your mini-leagues | 605 | | 97 | 2.1M |
+| You | 603 | | 92 | 2.7M |
+| FPL average, every manager | 563 | | | 4.7M implied |
+| **Paper manager** | **538** | **57** | 86 | **6.0M implied** |
+
+The rank curve is built from the crawled managers plus nine deep pages of the overall standings,
+read before GW11 started. Given 603 points it returns exactly the real rank, 2,664,411. Every
+week's picks were read for last season's top 50k (3,461 managers), so the cohort's captaincy is
+measured, not estimated.
+
+- **Captaincy is 24 of the 163 points.** The paper manager chose the cohort's most popular captain
+  in eight weeks of ten. The other two cost 21: Mbeumo (11) in GW2 when 84% of the cohort had
+  Fernandes (23), and Palmer (−1) in GW8 when 74% had Haaland (8).
+- **The squad is the other 139.** By the model's own numbers its team and the cohort's starting
+  elevens were worth the same: 530 and 524 expected over the ten weeks. Its team scored 538. The
+  cohort's scored 701, a third more than the model expected.
+- **Within one season, the players top managers hold beat the model.** For GW2–10, likely starters
+  not flagged at the deadline, actual over projected by the share of last season's top 50k holding
+  the player (`fpl study signal`):
+
+  | Held by | Player-weeks | Actual ÷ projected | Weeks above one |
+  |---|---|---|---|
+  | none | 421 | 0.96 | 4 of 9 |
+  | under 5% | 976 | 1.02 | 4 of 9 |
+  | 5–20% | 208 | 1.11 | 6 of 9 |
+  | 20% or more | 172 | **1.28** (weekly SE 0.11) | 7 of 9 |
+
+  Flagged players are a separate story: projected at 210 points, they scored 67. The study panel
+  cannot see flags; the live model can. Part of the 20%-or-more band is minutes (95% played an
+  hour, against 89% predicted), and it rests on few players: cheap defenders and keepers the
+  cohort found early (Groß, De Cuyper, Konsa, Raya, Calafiori) and Haaland.
+- **But it does not yet sharpen the forecast.** The held-out test in `fpl study signal` adds the
+  cohort's holdings and net buying to the projection, one gameweek out at a time: points RMSE
+  improves by 0.015 (SE 0.016, better in 6 of 9 weeks). Not a signal by the bar of two SEs.
+- **Across nine seasons, the whole crowd's ownership carries the same information, smaller and
+  steady.** Likely starters in every replayed deadline (68,000 player-weeks), by the share of all
+  managers owning the player:
+
+  | Owned by | <1% | 1–5% | 5–15% | 15–30% | 30%+ |
+  |---|---|---|---|---|---|
+  | Actual ÷ projected | 0.93 | 0.97 | 1.01 | 1.02 | **1.06** |
+
+  The 30%+ band is above one in all nine seasons (mean 1.06, SE 0.02). It is not the model
+  shrinking its best players: by the model's own expectation every band sits at 0.95–0.99, and
+  within each band of expectation the least-owned score 7–10% below it and the most-owned 3–13%
+  above.
+
+**What this says.** The model's chances are honest given its inputs, and it picks the
+captain the top managers pick most weeks. What it lacks is what managers know at the deadline:
+who is fit, who is nailed, and who is in form. Ownership tracks that, steadily over nine seasons;
+the next section tests it, and the betting market, as inputs.
+
+### Outside cues: the crowd's ownership and the betting market
+
+The last section ends on what the model lacks: what managers know at the deadline. Two public
+sources carry some of it, and each was tested the same way: does it improve the projection on
+seasons it was not fitted on, and does the planner then score more?
+
+**Ownership** (`fpl backtest ownership`). A multiplier per horizon, `ep * exp(b0 + b1 log share)`,
+fitted on eight seasons and scored on the ninth against the projection rescaled the same way.
+
+- **It improves the forecast in every season, by very little.** Next-week RMSE falls by 0.0015
+  (SE 0.0003, nine seasons of nine) and Spearman rises by 0.0013 (eight of nine), at every horizon
+  out to eight weeks. The fitted slope is the same in every fold (0.020–0.023: ten times the
+  ownership, 5% more points), and it removes the bias by band: 0.93–1.06 before, 0.97–1.01 after.
+- **It wins no points.** The planner replayed on the ownership-tilted panel (`panel.5own`, the
+  tilt fitted without each season, the overall level unchanged): +4 a season (SE 30, up in 5 of
+  9). Not adopted.
+
+**Betting odds** (`fpl backtest odds`). football-data.co.uk's Premier League files carry the
+bookmakers' average pre-match prices, collected on the Friday before a weekend round, so close to
+the deadline. Each match's 1X2 and over/under 2.5 prices, with the margin removed, give two
+expected-goals figures. They were set against the team model's, fitted at each gameweek's first
+kickoff, on 6,838 team-matches over nine seasons:
+
+| Mean log-likelihood per team-match | Goals scored | Clean sheet |
+|---|---|---|
+| Market over the team model | +0.0105 (SE 0.0016, 9 of 9 seasons) | +0.0050 (SE 0.0012, 8 of 9) |
+
+- **The market knows the goals better, every season.** It adds 15% to the team model's skill over
+  a plain home-and-away average. Fitted together, the blend puts 92% of its weight on the market:
+  the model adds almost nothing once the odds are known.
+- **Players' projections improve six times as much as ownership's.** The deadline week of every
+  panel was simulated again with the market's goals (`panel.5mkt`, recalibrated on the other
+  seasons): next-week RMSE falls by 0.0094 (SE 0.0012) and Spearman rises by 0.0053 (SE 0.0008),
+  both in nine seasons of nine. Only the coming round moves; odds are not priced eight weeks out.
+- **The planner scores +47 a season on it (SE 39, up in 6 of 9).** That is the largest gain of
+  any change in this file, but at 1.2 SEs it is not proven: the per-season differences run from
+  −139 to +211, path noise on a change that moves every week's decision.
+
+**What this says.** The market prices the team news, rotation and form the model cannot see, and
+it shows up both in the goals and in the players. Ownership carries a fainter copy of the same
+information. Whether the market's edge is worth 47 points a season, or 10, or 80, a nine-season
+replay of path totals cannot say; a test that pairs each decision at the same state, rather than
+whole seasons, would have the power. A free source for the coming round exists
+(football-data.co.uk's `fixtures.csv`, updated before each round), so it can be used live.
+
 ### A learned policy, tested and not adopted
 
 `fpl rl` tests whether a policy learned from the nine seasons makes two of the planner's
@@ -389,6 +617,9 @@ Stated because they affect how much to trust an answer, not buried:
   who miss one: 45% to play an hour next time, 59% five matches on. History records no injury
   flags, so a 75% knock, which probably returns faster than that average, cannot be told apart
   from a player who was dropped.
+- **Replayed season totals carry about ±40 points of path noise.** A one-transfer difference early
+  in a season sends the plan down a different path. Compare planners over all nine seasons, paired,
+  never on one.
 - **Doubles and blanks do not exist yet.** All 38 gameweeks currently have ten fixtures; chip values
   will shift materially as postponements land, and the roadmap recomputes on every run.
 

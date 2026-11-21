@@ -37,13 +37,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..ingest.sources import CURRENT_SEASON
 from ..ingest.warehouse import connect
 from ..optimise import chips as chips_module
 from ..optimise import milp
 from ..paths import BACKTEST, PANEL
 from ..sim import project
 from . import panel as panel_module
+from . import rules as rules_module
 
 log = logging.getLogger(__name__)
 
@@ -233,16 +233,20 @@ def score_gameweek(
     return base + extra, extra, benched, subs, came_on
 
 
-def next_free_transfers(available: int, made: int, chip: str | None) -> tuple[int, int]:
+def next_free_transfers(
+    available: int,
+    made: int,
+    chip: str | None,
+    rules: milp.TransferRules | None = None,
+    gameweek: int = 0,
+) -> tuple[int, int]:
     """Free transfers carried into next week, and hits paid this week.
 
-    One is gained each week and at most five are held. A wildcard or free hit puts the week's
-    transfers outside the economy: nothing is spent and the balance still grows by one.
+    Under 2026-27's rules (the default) one is gained each week and at most five are held. A
+    wildcard or free hit puts the week's transfers outside the economy: nothing is spent, and the
+    balance is kept but does not grow. See :class:`milp.TransferRules` for earlier seasons.
     """
-    if chip in {"wildcard", "freehit"}:
-        return min(available + 1, milp.MAX_BANKED_TRANSFERS), 0
-    hits = max(made - available, 0)
-    return min(max(available - made, 0) + 1, milp.MAX_BANKED_TRANSFERS), hits
+    return (rules or milp.TransferRules()).carry(gameweek, available, made, chip)
 
 
 # ------------------------------------------------------------------ data access
@@ -325,6 +329,7 @@ def plan_current(
     state: milp.SquadState,
     windows: milp.ChipWindows,
     config: PolicyConfig,
+    transfer_rules: milp.TransferRules | None = None,
 ) -> milp.Plan:
     """The live advisor's policy, minus the rival stage: roadmap the chips, then solve.
 
@@ -335,10 +340,20 @@ def plan_current(
     """
     inside, terminal = split_horizon(expected, config)
     options = {**config.solve_options(), "terminal_value": terminal}
+    if transfer_rules is not None:
+        options["transfer_rules"] = transfer_rules
     time_limit = config.solver_time_limit
     baseline = milp.solve(
         inside, players, state, windows, allow_chips=False, time_limit=time_limit, **options
     )
+    if not baseline.lineups.get(gameweek):
+        log.warning(
+            "%s GW%d: no plan within %ds, solving again with longer", season, gameweek, time_limit
+        )
+        baseline = milp.solve(
+            inside, players, state, windows, allow_chips=False, time_limit=4 * time_limit,
+            **options,
+        )
     if not chips_remaining(state, windows):
         return baseline
 
@@ -357,6 +372,7 @@ def plan_current(
         wildcard_candidates=config.wildcard_candidates,
         solver_time_limit=time_limit,
         solve_options=options,
+        crowding=config.crowded_chips,
     )
     if not roadmap.schedule:
         return baseline
@@ -369,7 +385,9 @@ def plan_current(
         time_limit=time_limit,
         **options,
     )
-    if plan.status not in {"Optimal", "Not Solved"}:
+    if plan.status not in {"Optimal", "Not Solved"} or not plan.lineups.get(gameweek):
+        # "Not Solved" with no lineup is a time limit hit before any solution was found, which
+        # happens on an overloaded machine; the chip-free plan is the fallback either way.
         log.warning("%s GW%d: chip plan %s, falling back to the chip-free plan", season, gameweek, plan.status)
         return baseline
     return plan
@@ -384,6 +402,7 @@ def plan_hold(
     state: milp.SquadState,
     windows: milp.ChipWindows,
     config: PolicyConfig,
+    transfer_rules: milp.TransferRules | None = None,
 ) -> milp.Plan:
     """Build the opening squad, then never touch it: the value of doing nothing.
 
@@ -438,6 +457,7 @@ def execute_gameweek(
     players: pd.DataFrame,
     state: milp.SquadState,
     windows: milp.ChipWindows,
+    transfer_rules: milp.TransferRules | None = None,
 ) -> tuple[GameweekRecord, milp.SquadState]:
     """Carry out one gameweek of a plan: move the money, score the team, advance the state."""
     price = dict(zip(players["element"].astype(int), players["price"].astype(int), strict=True))
@@ -449,7 +469,9 @@ def execute_gameweek(
     lineup = list(plan.lineups[gameweek])
     squad = list(plan.squads[gameweek])
 
-    next_ft, hits = next_free_transfers(state.free_transfers, len(ins), chip)
+    next_ft, hits = next_free_transfers(
+        state.free_transfers, len(ins), chip, transfer_rules, gameweek
+    )
     if hits != plan.hits.get(gameweek, 0):
         log.warning(
             "%s GW%d: replay charges %d hit(s), the plan reported %d",
@@ -485,10 +507,13 @@ def execute_gameweek(
 
     chips_used = set(state.chips_used)
     if chip:
-        for window in windows.legal(chip, gameweek):
-            if f"{chip}:{window}" not in chips_used:
-                chips_used.add(f"{chip}:{window}")
-                break
+        # The unused instance whose window closes first, as the solver assigns it.
+        open_windows = [
+            w for w in windows.legal(chip, gameweek) if f"{chip}:{w}" not in chips_used
+        ]
+        if open_windows:
+            window = min(open_windows, key=lambda w: windows.windows[chip][w][1])
+            chips_used.add(f"{chip}:{window}")
 
     new_state = milp.SquadState(
         players=holdings, bank=bank, free_transfers=next_ft, chips_used=chips_used
@@ -528,8 +553,9 @@ def replay_season(
     """Play one season with a policy, from the opening squad to the final whistle."""
     planner = PLANNERS[policy]
     config = config or PolicyConfig()
-    windows = milp.ChipWindows.from_warehouse(con, CURRENT_SEASON)
     calendar = panel_module.season_gameweeks(con, season)
+    rules = rules_module.rules_for(con, season, config.rules, calendar)
+    windows = rules.windows
     state = milp.SquadState(players={}, bank=STARTING_BANK, free_transfers=milp.SQUAD_SIZE)
     replay = SeasonReplay(season=season, policy=policy)
     started = time.time()
@@ -540,9 +566,13 @@ def replay_season(
         tick = time.time()
         expected = panel_expected_points(con, season, gameweek, source=source)
         players = project.current_players(con, season, as_of_gameweek=gameweek)
-        plan = planner(con, season, gameweek, expected, players, state, windows, config)
+        state.free_transfers = rules.transfers.available(gameweek, state.free_transfers)
+        plan = planner(
+            con, season, gameweek, expected, players, state, windows, config,
+            transfer_rules=rules.transfers,
+        )
         record, state = execute_gameweek(
-            con, season, gameweek, plan, expected, players, state, windows
+            con, season, gameweek, plan, expected, players, state, windows, rules.transfers
         )
         replay.records.append(record)
         log.info(

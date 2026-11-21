@@ -306,6 +306,7 @@ def advise(
         season,
         min_gain=chip_floors,
         solve_options=options,
+        crowding=config.crowded_chips,
     )
     notes.extend(roadmap.notes)
 
@@ -386,7 +387,8 @@ def advise(
                 "for finishing above your rivals instead, which can favour different picks."
             )
     calls = alternatives_module.chip_calls(
-        roadmap.valuations, chip_floors, target_gameweek, squad.chips_used, roadmap.schedule
+        roadmap.valuations, chip_floors, target_gameweek, squad.chips_used, roadmap.schedule,
+        windows if config.crowded_chips else None,
     )
 
     # ---- 6. price timing for every transfer the options make this week

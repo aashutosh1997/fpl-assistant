@@ -234,13 +234,36 @@ def project_deadline(
     seed: int = 20262027,
 ) -> pd.DataFrame:
     """Project the next ``horizon`` gameweeks as they looked before ``gameweek``'s deadline."""
+    result, probabilities, player_matches = simulate_deadline(
+        con, context, gameweek, horizon=horizon, n_draws=n_draws, seed=seed
+    )
+    return summarise(
+        result, probabilities, player_matches, season=context.season, as_of_gw=gameweek
+    )
+
+
+def simulate_deadline(
+    con,
+    context: SeasonContext,
+    gameweek: int,
+    *,
+    horizon: int = DEFAULT_HORIZON,
+    n_draws: int = DEFAULT_DRAWS,
+    seed: int = 20262027,
+    fixture_xg: pd.DataFrame | None = None,
+) -> tuple[SimulationResult, np.ndarray, pd.DataFrame]:
+    """The draws behind one replayed deadline, with the minutes probabilities and match rows.
+
+    The panel keeps only each player's mean and two quantiles; the draws themselves are what a
+    check of the whole distribution needs (:mod:`fplass.backtest.tails`).
+    """
     targets = [g for g in context.gameweeks if g >= gameweek][:horizon]
     if not targets:
         raise ValueError(f"no gameweeks from {gameweek} in {context.season}")
 
     models = models_as_of(con, context, gameweek)
     player_matches, probabilities = project.build_projection_inputs(
-        con, models, targets, as_of_gameweek=gameweek, historical=True
+        con, models, targets, as_of_gameweek=gameweek, historical=True, fixture_xg=fixture_xg
     )
     result = simulate(
         player_matches,
@@ -253,9 +276,7 @@ def project_deadline(
         minutes_profile=models.minutes_profile,
         team_returns=models.team_returns,
     )
-    return summarise(
-        result, probabilities, player_matches, season=context.season, as_of_gw=gameweek
-    )
+    return result, probabilities, player_matches
 
 
 def build_season(

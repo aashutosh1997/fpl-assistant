@@ -44,6 +44,17 @@ CREATE TABLE IF NOT EXISTS manager_entries (
     PRIMARY KEY (season, entry)
 );
 
+-- Every past season in entry/{id}/history's ``past``: the final total and overall rank. Not
+-- tied to the crawl's season (it is the manager's whole record), and each read replaces it.
+-- Across thousands of managers at every depth it gives each past season's points-to-rank curve.
+CREATE TABLE IF NOT EXISTS manager_past (
+    entry           INTEGER NOT NULL,
+    season_name     VARCHAR NOT NULL,   -- '2024/25'
+    total_points    INTEGER,
+    rank            INTEGER,
+    PRIMARY KEY (entry, season_name)
+);
+
 CREATE TABLE IF NOT EXISTS manager_leagues (
     season  VARCHAR NOT NULL,
     league  INTEGER NOT NULL,

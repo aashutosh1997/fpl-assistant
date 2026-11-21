@@ -106,9 +106,40 @@ def test_free_transfer_arithmetic():
     assert manager.next_free_transfers(5, 0, None) == (5, 0), "five is the cap"
     assert manager.next_free_transfers(2, 3, None) == (1, 1)
     assert manager.next_free_transfers(1, 4, None) == (1, 3)
-    assert manager.next_free_transfers(2, 8, "wildcard") == (3, 0)
-    assert manager.next_free_transfers(1, 0, "freehit") == (2, 0)
+    # A Wildcard or Free Hit keeps the balance but does not grow it (FPL's account agrees; see
+    # advise._free_transfers).
+    assert manager.next_free_transfers(2, 8, "wildcard") == (2, 0)
+    assert manager.next_free_transfers(1, 0, "freehit") == (1, 0)
     assert manager.next_free_transfers(15, 15, None) == (1, 0), "the opening build"
+
+
+def test_past_seasons_have_their_own_transfer_economy():
+    from fplass.backtest import rules
+
+    old = rules.season_transfers("2018-19")
+    assert manager.next_free_transfers(2, 0, None, old) == (2, 0), "two was the cap"
+    assert manager.next_free_transfers(2, 9, "wildcard", old) == (1, 0), "saved ones were lost"
+    world_cup = rules.season_transfers("2022-23")
+    assert manager.next_free_transfers(1, 6, None, world_cup, 17) == (1, 0), "free, no hits"
+    assert manager.next_free_transfers(1, 6, None, world_cup, 18) == (1, 5)
+    afcon = rules.season_transfers("2025-26")
+    assert afcon.available(16, 2) == 5 and afcon.available(17, 2) == 2
+
+
+def test_past_seasons_have_their_own_chips():
+    from fplass.backtest import rules
+
+    one_set = rules.season_windows("2023-24", 38)
+    assert one_set.windows["3xc"] == [(1, 38)]
+    assert one_set.windows["wildcard"] == [(2, 20), (21, 38)]
+    covid = rules.season_windows("2019-20", 47)
+    assert covid.legal("bboost", 45) == [0], "the restart is numbered 39-47"
+    assert rules.season_windows("2022-23", 38).legal("wildcard", 17) == []
+    assert len(rules.season_windows("2021-22", 38).legal("freehit", 25)) == 2
+    two_sets = rules.season_windows("2025-26", 38)
+    assert two_sets.legal("3xc", 19) == [0] and two_sets.legal("3xc", 20) == [1]
+    stretched = rules.stretch(milp.ChipWindows(windows={"bboost": [(1, 19), (20, 38)]}), 47)
+    assert stretched.windows["bboost"] == [(1, 19), (20, 47)]
 
 
 def test_a_free_hit_week_leaves_the_permanent_squad_alone():
@@ -222,3 +253,30 @@ def test_a_banked_transfer_decay_prices_each_held_transfer_in_turn():
     # The default keeps the flat price, and its run files keep their name.
     assert manager.PolicyConfig().banked_transfer_schedule() is None
     assert manager.PolicyConfig().solve_options()["banked_transfer_values"] is None
+
+
+def test_two_plays_of_a_chip_with_overlapping_windows_use_both_instances():
+    """2021-22 gave a second Free Hit from GW20 on top of the season's first (GW2-38)."""
+    import pandas as pd
+
+    from fplass.backtest import rules
+
+    windows = rules.season_windows("2021-22", 38)
+    players = pd.DataFrame({
+        "element": range(1, 21),
+        "position": ["GKP"] * 2 + ["DEF"] * 6 + ["MID"] * 7 + ["FWD"] * 5,
+        "team_id": [i % 10 + 1 for i in range(20)],
+        "price": [45] * 20,
+    })
+    expected = pd.DataFrame(
+        {gw: [float(e % 7) for e in players["element"]] for gw in (30, 31)},
+        index=players["element"],
+    )
+    squad = {e: 45 for e in [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 16, 17, 18]}
+    state = milp.SquadState(players=squad, bank=0, free_transfers=1)
+    plan = milp.solve(
+        expected, players, state, windows, chip_schedule={30: "freehit", 31: "freehit"},
+        time_limit=30,
+    )
+    assert plan.status in {"Optimal", "Not Solved"}
+    assert plan.chips == {30: "freehit", 31: "freehit"}

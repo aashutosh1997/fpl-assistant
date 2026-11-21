@@ -127,7 +127,7 @@ def test_a_free_hit_leaves_the_squad_and_bank_as_they_were(data):
     step = env.step(action_index(0, "freehit"))
     assert step.chip == "freehit" and step.hits == 0
     assert env.state.players == before.players and env.state.bank == before.bank
-    assert env.state.free_transfers == min(before.free_transfers + 1, milp.MAX_BANKED_TRANSFERS)
+    assert env.state.free_transfers == min(before.free_transfers, milp.MAX_BANKED_TRANSFERS)
     assert "freehit:0" in env.state.chips_used
 
 
@@ -221,7 +221,7 @@ def test_fitted_q_finds_a_move_that_only_pays_a_week_later():
 def test_free_transfers_are_rebuilt_from_the_record():
     made = {2: 0, 3: 2, 4: 0, 5: 1}
     held = elite.free_transfers(made, {4: "wildcard"}, 6)
-    assert held == {2: 1, 3: 2, 4: 1, 5: 2, 6: 2}
+    assert held == {2: 1, 3: 2, 4: 1, 5: 1, 6: 1}, "a wildcard week keeps one, gains none"
     windows = milp.ChipWindows(windows={"wildcard": [(2, 19), (20, 38)]})
     assert elite.chips_used_before({3: "wildcard", 25: "wildcard"}, 30, windows) == {"wildcard:0", "wildcard:1"}
     assert elite.chips_used_before({3: "wildcard", 25: "wildcard"}, 10, windows) == {"wildcard:0"}

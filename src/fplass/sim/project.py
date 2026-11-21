@@ -36,6 +36,7 @@ from ..features import minutes as minutes_module
 from ..features import rates as rates_module
 from ..features import teams as teams_module
 from ..ingest.sources import CURRENT_SEASON
+from ..ingest.warehouse import single_threaded_queries
 from ..scoring import ScoringRules, rules_for_season
 from .engine import SimulationResult, build_player_matches, simulate
 
@@ -74,6 +75,7 @@ class ProjectionModels:
     lineup: minutes_module.LineupTargets | None = None
 
 
+@single_threaded_queries
 def fit_models(
     con,
     *,
@@ -463,6 +465,7 @@ def _blend_form(frame: pd.DataFrame, *, lookback: int) -> pd.DataFrame:
     return out
 
 
+@single_threaded_queries
 def build_projection_inputs(
     con,
     models: ProjectionModels,
@@ -473,6 +476,7 @@ def build_projection_inputs(
     historical: bool = False,
     flow: pd.DataFrame | None = None,
     flow_max_shift: float | None = None,
+    fixture_xg: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, np.ndarray]:
     """Build the player-match frame and minutes probabilities for the requested gameweeks.
 
@@ -491,6 +495,9 @@ def build_projection_inputs(
             deadline, ignoring any current-season results from it onward. Defaults to the first
             requested gameweek, which is the right answer for a live plan and the honest one for
             re-scoring a played gameweek.
+        fixture_xg: Expected goals to use instead of the team model's for some fixtures
+            (``fixture_id``, ``xg_home``, ``xg_away``), such as rates implied by betting odds
+            (:mod:`fplass.backtest.odds`). Fixtures not listed keep the model's.
         historical: The season is a completed one being replayed for the projection panel. The
             player pool, clubs and prices are taken as of the deadline rather than from the
             season-end reference table, and the two live-only corrections — the recalibration
@@ -504,6 +511,13 @@ def build_projection_inputs(
     before = as_of_gameweek if as_of_gameweek is not None else min(gameweeks)
     players = current_players(con, season, as_of_gameweek=before if historical else None)
     fixtures = teams_module.fixture_rates(con, models.strength, season)
+    if fixture_xg is not None and not fixture_xg.empty:
+        override = fixture_xg.set_index("fixture_id")[["xg_home", "xg_away"]]
+        listed = fixtures["fixture_id"].isin(override.index)
+        for column in ("xg_home", "xg_away"):
+            fixtures.loc[listed, column] = (
+                fixtures.loc[listed, "fixture_id"].map(override[column]).to_numpy()
+            )
 
     form = player_form(con, season, before_gw=before)
     players = players.merge(form, on="element", how="left")

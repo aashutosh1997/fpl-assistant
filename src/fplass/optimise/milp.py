@@ -26,7 +26,8 @@ than it is and produces recommendations that are simply infeasible when you try 
 
 **Free transfer accrual.** You gain one per gameweek and may bank up to five. A plan that takes a
 -4 hit in gameweek two to save a free transfer that expires unused in gameweek three is worse than
-doing nothing, and only a multi-week formulation can see that.
+doing nothing, and only a multi-week formulation can see that. The economy is a
+:class:`TransferRules`, so a replayed season can be played under the rules it had.
 """
 
 from __future__ import annotations
@@ -72,6 +73,45 @@ DEFAULT_BENCH_WEIGHT = 0.12
 DEFAULT_BANKED_TRANSFER_VALUE = 3.0
 
 CHIPS = ("wildcard", "freehit", "bboost", "3xc")
+
+
+@dataclass(frozen=True, slots=True)
+class TransferRules:
+    """A season's free-transfer economy. The defaults are 2026-27's.
+
+    ``max_banked``: free transfers that can be held (two before 2024-25, five since).
+
+    ``chip_keeps_banked``: what a Wildcard or Free Hit week does to the balance. Since 2024-25 it is
+    kept as it was, and no transfer is gained that week (FPL's own account shows it: see
+    ``advise._free_transfers``). Before, saved transfers were lost and the next week
+    had one.
+
+    ``free_weeks``: gameweeks whose transfers were all free without a chip. The 2019-20 restart
+    and the 2022-23 World Cup break. Two or more transfers that week leave one for the next.
+
+    ``top_ups``: gameweeks whose balance was raised to a number before the deadline. In 2025-26
+    every manager was topped up to five for GW16, ahead of the Africa Cup of Nations.
+    """
+
+    max_banked: int = MAX_BANKED_TRANSFERS
+    chip_keeps_banked: bool = True
+    free_weeks: frozenset[int] = frozenset()
+    top_ups: tuple[tuple[int, int], ...] = ()
+
+    def available(self, gameweek: int, carried: int) -> int:
+        """The free transfers held at a deadline, given the number carried into it."""
+        return dict(self.top_ups).get(gameweek, carried)
+
+    def carry(self, gameweek: int, available: int, made: int, chip: str | None) -> tuple[int, int]:
+        """Free transfers carried into the next gameweek, and hits paid in this one."""
+        if chip in {"wildcard", "freehit"}:
+            return (min(available, self.max_banked) if self.chip_keeps_banked else 1), 0
+        if gameweek in self.free_weeks:
+            if made >= 2:
+                return 1, 0
+            return min(max(available - made, 0) + 1, self.max_banked), 0
+        hits = max(made - available, 0)
+        return min(max(available - made, 0) + 1, self.max_banked), hits
 
 
 @dataclass(slots=True)
@@ -296,6 +336,7 @@ def solve(
     transfers: dict[int, int] | None = None,
     terminal_value: pd.Series | None = None,
     terminal_bank_value: float = 0.0,
+    transfer_rules: TransferRules | None = None,
     time_limit: int = 120,
     mip_gap: float = DEFAULT_MIP_GAP,
     msg: bool = False,
@@ -412,8 +453,9 @@ def solve(
         parts = [v for (c, _, g), v in chip_play.items() if c == chip and g == gw]
         return pulp.lpSum(parts) if parts else 0
 
+    rules = transfer_rules or TransferRules()
     free_transfers = pulp.LpVariable.dicts(
-        "ft", gameweeks, lowBound=0, upBound=MAX_BANKED_TRANSFERS, cat="Integer"
+        "ft", gameweeks, lowBound=0, upBound=rules.max_banked, cat="Integer"
     )
     hits = pulp.LpVariable.dicts("hits", gameweeks, lowBound=0, cat="Integer")
     # Free transfers spent in each gameweek (see the transfer economy below).
@@ -513,9 +555,13 @@ def solve(
         made = pulp.lpSum(bought[e, gw] for e in elements)
         wildcard = chip_active("wildcard", gw)
         free_hit = chip_active("freehit", gw)
-        unlimited = wildcard + free_hit
+        free_week = gw in rules.free_weeks
+        # One chip a week at most, so this is 0 or 1; a free week is unlimited whatever is played.
+        unlimited = 1 if free_week else wildcard + free_hit
 
         available = current.free_transfers if index == 0 else free_transfers[gameweeks[index - 1]]
+        if index > 0:
+            available = rules.available(gw, available)
 
         # Free transfers actually spent this week: as many of the transfers made as there were
         # free ones available, and none at all under a wildcard or free hit, whose transfers are
@@ -541,8 +587,15 @@ def solve(
         problem += hits[gw] <= made - used[gw]
 
         # Free transfers accrue one per week on whatever was not spent, capped by the variable's
-        # bound; a wildcard leaves the count untouched because its transfers are free.
+        # bound. A Wildcard or Free Hit week keeps the balance without growing it, or (before
+        # 2024-25) resets it to one; a free week is planned as leaving one.
         problem += free_transfers[gw] <= available - used[gw] + 1
+        if rules.chip_keeps_banked:
+            problem += free_transfers[gw] <= available - used[gw] + 1 - wildcard - free_hit
+        else:
+            problem += free_transfers[gw] <= 1 + rules.max_banked * (1 - wildcard - free_hit)
+        if free_week:
+            problem += free_transfers[gw] <= 1
 
         # A free hit changes the team for one week only: the permanent squad cannot move at all
         # that week. Without this the solver treated the chip as a free wildcard on the side —
@@ -574,14 +627,25 @@ def solve(
     # A pinned roadmap: force the scheduled chips and forbid everything else. Where a gameweek
     # falls inside more than one window for the same chip, exactly one instance is forced —
     # forcing both would contradict the once-per-instance constraint and make the model infeasible.
+    # Each play takes an instance not already taken, the one whose window closes first, so two
+    # plays of a chip with overlapping windows (2021-22's two Free Hits) use both instances.
     if allow_chips and chip_schedule is not None:
         forced: set[tuple[str, int]] = set()
-        for key in sorted(chip_play, key=lambda k: (k[2], k[0], k[1])):
-            chip, _, gw = key
-            wanted = chip_schedule.get(gw) == chip and (chip, gw) not in forced
-            problem += chip_play[key] == (1 if wanted else 0)
-            if wanted:
-                forced.add((chip, gw))
+        taken: set[tuple[str, int]] = set()
+        chosen: set[tuple[str, int, int]] = set()
+        for gw in sorted(g for g in chip_schedule if g in gameweeks):
+            chip = chip_schedule[gw]
+            open_windows = [
+                w for (c, w, g) in chip_play if c == chip and g == gw and (chip, w) not in taken
+            ]
+            if not open_windows:
+                continue
+            window = min(open_windows, key=lambda w: chip_windows.windows[chip][w][1])
+            chosen.add((chip, window, gw))
+            taken.add((chip, window))
+            forced.add((chip, gw))
+        for key in chip_play:
+            problem += chip_play[key] == (1 if key in chosen else 0)
         missing = {
             gw: chip
             for gw, chip in chip_schedule.items()
