@@ -32,6 +32,10 @@ locally, because FPL's Cloudflare blocks cloud runners:
 .venv/bin/python -m fplass.cli study export --no-raw       # cohort flows, data/snapshots/elite (<1 MB)
 ```
 
+Before each deadline, once the study panel reaches it, also run `study persona` (below): it logs
+the named managers' likely moves and scores the last ones. Its archive under
+`data/snapshots/personas/` is a few kilobytes and can be committed every week.
+
 The raw tables (`study export` without `--no-raw`, about 18 MB at GW10 and growing) are the only
 copy of the season's manager decisions once FPL wipes them in July. Commit them once a month and
 always at the end of the season, not weekly: there is no Git LFS here, and each re-export adds a
@@ -49,6 +53,20 @@ transfers always look good; "last season top 10k/50k" and "top 10k at the deadli
 comparisons. A cohort consensus the model opposes is worth raising with the user, with the
 reason the report gives (news on the player sold, a player new to the league, minutes, or plain
 returns), but it is not by itself a reason to override the plan.
+
+## "What would <a great manager> do?"
+
+```bash
+.venv/bin/python -m fplass.cli study persona --add <ENTRY> --label "<Name>"   # follow someone
+.venv/bin/python -m fplass.cli study persona                                  # the report
+```
+
+The elite pool is every crawled manager with 4+ of the last six seasons inside the top 50k,
+chosen on past seasons only. The report says whether the model backs their moves, how well a
+choice model predicts them on held-out weeks, whether anyone has a style of their own (so far:
+no — tuned fits lose to the pool's), and logs each named manager's likely sale and buy before
+the deadline, then scores it. A prediction is about them, not advice for the user: their
+choices lean on next week's projection, which the eight-week planner deliberately does not.
 
 ## The main question: "what should I do this week?"
 

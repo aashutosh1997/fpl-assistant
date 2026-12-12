@@ -427,7 +427,17 @@ def test_lineups_summary_shows_every_starter_and_the_bench(points, universe, win
     for e in plan.lineups[first]:
         assert names[e] in text
     assert text.count("(C)") == len(GAMEWEEKS)
-    assert text.count("bench:") == len(GAMEWEEKS)
+    assert text.count("bench (GK, then sub order):") == len(GAMEWEEKS)
+
+    # The bench reads as FPL's: the goalkeeper's slot, then outfielders by expected points.
+    bench_line = next(line for line in text.splitlines() if "bench" in line)
+    shown = bench_line.split(":", 1)[1].split(", ")
+    bench = [e for e in plan.squads[first] if e not in set(plan.lineups[first])]
+    by_name = {names[e]: e for e in bench}
+    order = [by_name[s.rsplit(" ", 1)[0].strip()] for s in shown]
+    assert positions[order[0]] == "GKP"
+    outfield = [float(points.at[e, first]) for e in order[1:]]
+    assert outfield == sorted(outfield, reverse=True)
 
 
 def test_locked_players_are_in_the_squad_without_being_captain(points, universe, windows):
@@ -585,3 +595,47 @@ def test_a_falling_schedule_spends_a_stockpile_the_flat_price_hoards(points, uni
     flat = moves()
     falling = moves(banked_transfer_values=(DEFAULT_BANKED_TRANSFER_VALUE, 0.0, 0.0, 0.0, 0.0))
     assert falling > flat
+
+
+def test_no_decay_is_the_undecayed_plan(points, universe, windows):
+    held = _held(points, universe, windows, free_transfers=2)
+    plain = solve_scenario(points, universe, held, windows, allow_chips=False)
+    decayed = solve_scenario(points, universe, held, windows, allow_chips=False, horizon_decay=1.0)
+    assert decayed.objective == pytest.approx(plain.objective, abs=1e-9)
+    assert decayed.transfers_in == plain.transfers_in
+
+
+def test_a_decayed_horizon_buys_the_near_haul_over_the_far_one(points, universe, windows):
+    """One transfer, now: a player who hauls next week or a bigger haul two weeks out.
+
+    Weighing the weeks alike buys the bigger, later haul; halving each later week's weight buys
+    the nearer one, which is what the decay is for.
+    """
+    held = _held(points, universe, windows)
+    position = universe.set_index("element")["position"]
+    club = universe.set_index("element")["team_id"]
+    price = universe.set_index("element")["price"]
+    owned_clubs = club.loc[list(held.elements)].value_counts()
+    pool = sorted(
+        (
+            e for e in universe["element"]
+            if e not in held.elements and position[e] == "MID"
+            and owned_clubs.get(club[e], 0) < CLUB_LIMIT
+        ),
+        key=lambda e: price[e],
+    )
+    early = pool[0]
+    late = next(e for e in pool[1:] if club[e] != club[early])
+    boosted = points.copy()
+    boosted.loc[early] = [20.0, 0.0, 0.0]
+    boosted.loc[late] = [0.0, 0.0, 26.0]
+    one_now = {GAMEWEEKS[0]: 1, GAMEWEEKS[1]: 0, GAMEWEEKS[2]: 0}
+
+    def bought(**kwargs) -> set[int]:
+        plan = solve_scenario(
+            boosted, universe, held, windows, allow_chips=False, transfers=one_now, **kwargs
+        )
+        return set(plan.transfers_in[GAMEWEEKS[0]])
+
+    assert bought() == {late}
+    assert bought(horizon_decay=0.5) == {early}

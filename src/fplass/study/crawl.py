@@ -28,6 +28,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -35,7 +36,7 @@ import pandas as pd
 from ..api import FPLAPIError, FPLClient
 from ..ingest.sources import CURRENT_SEASON
 from ..ingest.warehouse import upsert
-from .store import OVERALL_LEAGUE, connect_managers
+from .store import MANAGERS_DB, OVERALL_LEAGUE, connect_managers
 
 log = logging.getLogger(__name__)
 
@@ -443,6 +444,7 @@ def decision_members(con, config: CrawlConfig) -> list[int]:
         SELECT e.entry FROM manager_entries e
         WHERE e.season = ? AND (
             e.source <> 'band'
+            OR e.entry IN (SELECT entry FROM manager_named)
             OR e.past_rank_last <= ?
             OR EXISTS (
                 SELECT 1 FROM manager_gw g
@@ -500,8 +502,9 @@ def crawl_picks(con, fetcher: Fetcher, config: CrawlConfig, gw: int, members: li
 
     The first is the base the transfers are replayed on; the latest checks that replay and
     records the captain and bench. Run weekly, the latest accumulates into every gameweek.
-    Managers whose transfer list hit the endpoint's cap get every gameweek, and so do those who
-    finished last season inside ``config.picks_every_week_prior`` when it is set.
+    Managers whose transfer list hit the endpoint's cap get every gameweek, and so do named
+    managers and those who finished last season inside ``config.picks_every_week_prior`` when
+    it is set.
     """
     started = dict(
         con.execute(
@@ -524,7 +527,7 @@ def crawl_picks(con, fetcher: Fetcher, config: CrawlConfig, gw: int, members: li
             [config.season, TRANSFER_CAP],
         ).fetchall()
     }
-    every_week = set(capped)
+    every_week = set(capped) | named_entries(con)
     if config.picks_every_week_prior is not None:
         every_week |= {
             r[0]
@@ -557,6 +560,88 @@ def crawl_picks(con, fetcher: Fetcher, config: CrawlConfig, gw: int, members: li
         frames = [f for f in frames if not f.empty]
         if frames:
             upsert(con, "manager_picks", pd.concat(frames, ignore_index=True), ("season", "entry", "gw"))
+
+
+def named_entries(con) -> set[int]:
+    """The managers followed by name."""
+    return {r[0] for r in con.execute("SELECT entry FROM manager_named").fetchall()}
+
+
+def follow(
+    entries: Iterable[int] | None = None,
+    *,
+    labels: dict[int, str] | None = None,
+    season: str = CURRENT_SEASON,
+    path: Path | str = MANAGERS_DB,
+) -> dict[int, dict[str, object]]:
+    """Follow managers by name, or refresh every named manager when ``entries`` is None.
+
+    Reads the history (with past seasons), the transfer list and every gameweek's squad not yet
+    stored: about twenty requests the first time, three or four a week after. The weekly crawl
+    also keeps them current, whatever their rank. Needs the managers database for writing, so
+    not while a crawl runs.
+    """
+    labels = labels or {}
+    con = connect_managers(path)
+    client = FPLClient(cache_dir=None)
+    report: dict[int, dict[str, object]] = {}
+    try:
+        gw, current = gameweeks_now(client)
+        entries = sorted(named_entries(con)) if entries is None else list(entries)
+        for entry in entries:
+            entry = int(entry)
+            con.execute(
+                "INSERT INTO manager_named (entry, label, added) VALUES (?, ?, now()) "
+                "ON CONFLICT (entry) DO UPDATE SET label = COALESCE(excluded.label, manager_named.label)",
+                [entry, labels.get(entry)],
+            )
+            con.execute(
+                "INSERT INTO manager_entries (season, entry, source, weight) VALUES (?, ?, 'named', 1.0) "
+                "ON CONFLICT (season, entry) DO NOTHING",
+                [season, entry],
+            )
+            history = client.get(f"entry/{entry}/history/", ttl=0)
+            summary, rows = parse_history(entry, history, season)
+            upsert(con, "manager_gw", rows, ("season", "entry"))
+            upsert(con, "manager_past", parse_past(entry, history), ("entry",))
+            con.execute(
+                "UPDATE manager_entries SET started_gw = ?, past_seasons = ?, past_rank_last = ?, "
+                "past_top10k = ?, past_top100k = ?, history_gw = ? WHERE season = ? AND entry = ?",
+                [summary["started_gw"], summary["past_seasons"], summary["past_rank_last"],
+                 summary["past_top10k"], summary["past_top100k"], gw, season, entry],
+            )
+            transfers = parse_transfers(entry, client.get(f"entry/{entry}/transfers/", ttl=0), season)
+            con.execute("DELETE FROM manager_transfers WHERE season = ? AND entry = ?", [season, entry])
+            upsert(con, "manager_transfers", transfers, ("season", "entry", "time", "element_in", "element_out"))
+            con.execute(
+                "UPDATE manager_entries SET transfers_gw = ? WHERE season = ? AND entry = ?",
+                [current, season, entry],
+            )
+            have = {
+                r[0]
+                for r in con.execute(
+                    "SELECT DISTINCT gw FROM manager_picks WHERE season = ? AND entry = ?", [season, entry]
+                ).fetchall()
+            }
+            first = summary["started_gw"] or current
+            frames = []
+            for g in range(first, current + 1):
+                if g not in have:
+                    payload = client.get(f"entry/{entry}/event/{g}/picks/", ttl=0)
+                    frames.append(parse_picks(entry, g, payload, season))
+            frames = [f for f in frames if not f.empty]
+            if frames:
+                upsert(con, "manager_picks", pd.concat(frames, ignore_index=True), ("season", "entry", "gw"))
+            report[entry] = {
+                "past_seasons": summary["past_seasons"],
+                "past_top10k": summary["past_top10k"],
+                "transfers": len(transfers),
+                "picks_read": len(frames),
+            }
+        return report
+    finally:
+        con.close()
+        client.close()
 
 
 def crawl(config: CrawlConfig) -> dict[str, object]:

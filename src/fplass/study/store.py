@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS manager_past (
     PRIMARY KEY (entry, season_name)
 );
 
+-- Managers followed by name (``fpl study persona --add``), whatever their rank: the crawl reads
+-- their decisions and every gameweek's squad, and ``study persona`` predicts their next move.
+CREATE TABLE IF NOT EXISTS manager_named (
+    entry   INTEGER PRIMARY KEY,
+    label   VARCHAR,
+    added   TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS manager_leagues (
     season  VARCHAR NOT NULL,
     league  INTEGER NOT NULL,

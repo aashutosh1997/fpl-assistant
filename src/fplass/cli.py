@@ -935,16 +935,99 @@ def study_export(
     raw: bool = typer.Option(True, help="Also export the raw tables as gzipped CSV."),
     managers_db: str = typer.Option(None, help="A managers database other than the default."),
 ) -> None:
-    """Write cohort flows and the raw decisions under data/snapshots, the copy that outlasts FPL's."""
+    """Write cohort flows and the raw decisions under data/snapshots, the copy that outlasts FPL's.
+
+    The named managers' own decisions are always written (a few kilobytes, for a weekly commit).
+    """
     from .study import export as export_module
+    from .study import persona as persona_module
 
     con = _study_connection(managers_db)
     try:
         last = con.execute("SELECT max(gw) FROM m.manager_gw WHERE season = ?", [season]).fetchone()[0]
         typer.echo(export_module.export_aggregates(con, season, last))
+        for path in persona_module.export_named(con, season):
+            typer.echo(path)
         if raw:
             for path in export_module.export_raw(con, season):
                 typer.echo(path)
+    finally:
+        con.close()
+
+
+@study_app.command("persona")
+def study_persona(
+    add: list[int] = typer.Option(None, "--add", help="Follow a manager by entry id (reads their season now)."),
+    label: str = typer.Option(None, help="A name for the manager given with --add."),
+    refresh: bool = typer.Option(
+        True, help="Re-read the named managers' latest decisions first (a few requests each)."
+    ),
+    styles: str = typer.Option("1,2,3", help="Numbers of styles to test against one."),
+    season: str = typer.Option("2026-27", help="Season."),
+    managers_db: str = typer.Option(None, help="A managers database other than the default."),
+) -> None:
+    """The most consistent managers' transfers: the model's verdict, a model of the choice, and
+    named managers followed, e.g. `--add 3054 --label "Harry Daniels"`.
+
+    Before a deadline it logs each named manager's likely sale and buy to
+    data/snapshots/personas/ and scores the earlier ones that have passed. Needs `fpl study
+    panel` replayed up to the coming deadline; the managers database must not be mid-crawl.
+    """
+    import duckdb
+    import pandas as pd
+
+    from .api import FPLAPIError, FPLClient
+    from .study import crawl as crawl_module
+    from .study import missed as missed_module
+    from .study import persona as persona_module
+    from .study.store import MANAGERS_DB
+
+    path = managers_db or MANAGERS_DB
+    if add or refresh:
+        labels = {add[0]: label} if (add and label and len(add) == 1) else {}
+        try:
+            if add:
+                crawl_module.follow(add, labels=labels, season=season, path=path)
+            if refresh:
+                crawl_module.follow(None, season=season, path=path)
+        except duckdb.IOException as exc:
+            typer.echo(f"(the managers database is in use, so the named managers were not re-read: {exc})")
+        except FPLAPIError as exc:
+            # FPL refuses entry data for a while after each deadline ("the game is being updated").
+            typer.echo(f"(FPL did not answer, so the named managers were not re-read: {exc})")
+
+    upcoming, live, total = None, None, None
+    try:
+        with FPLClient() as client:
+            boot = client.bootstrap(ttl=0)
+        now = pd.Timestamp.now(tz="UTC")
+        future = [
+            e for e in boot["events"]
+            if e.get("deadline_time") and pd.Timestamp(e["deadline_time"]) > now
+        ]
+        if future:
+            upcoming = int(min(future, key=lambda e: e["deadline_time"])["id"])
+            live = pd.DataFrame(boot["elements"]).set_index("id")
+            total = float(boot.get("total_players") or 0) or None
+    except Exception as exc:  # noqa: BLE001 - the report stands without the live prediction
+        typer.echo(f"(no live data, so no prediction for the coming deadline: {exc})")
+
+    con = _study_connection(managers_db)
+    try:
+        replayed = con.execute(
+            "SELECT max(as_of_gw) FROM read_parquet(?)",
+            [str(missed_module.study_panel_path(season))],
+        ).fetchone()[0]
+        if upcoming is not None and replayed != upcoming:
+            typer.echo(f"(the study panel reaches GW{replayed}; run `fpl study panel` for the GW{upcoming} prediction)")
+            upcoming = None
+        ks = tuple(int(k) for k in styles.split(",") if k.strip())
+        for line in persona_module.report(
+            con, season, upcoming=upcoming, live=live, total_players=total, styles=ks
+        ):
+            typer.echo(line)
+        for written in persona_module.export_named(con, season):
+            typer.echo(written)
     finally:
         con.close()
 

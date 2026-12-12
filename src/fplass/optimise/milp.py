@@ -222,16 +222,30 @@ class Plan:
         """
         order = ("GKP", "DEF", "MID", "FWD")
 
+        def points_of(e: int, gw: int) -> float | None:
+            if expected_points is not None and e in expected_points.index and gw in expected_points.columns:
+                return float(expected_points.at[e, gw])
+            return None
+
         def label(e: int, gw: int) -> str:
             name = names.get(e, str(e))
-            if expected_points is not None and e in expected_points.index and gw in expected_points.columns:
-                name += f" {float(expected_points.at[e, gw]):.1f}"
-            return name
+            points = points_of(e, gw)
+            return name if points is None else f"{name} {points:.1f}"
+
+        def substitution_order(bench: list[int], gw: int) -> list[int]:
+            # FPL's bench: the goalkeeper's slot, then the outfield players in the order they
+            # come on. The squad's own order means nothing, and was read as a recommendation.
+            keepers = [e for e in bench if positions.get(e) == "GKP"]
+            outfield = [e for e in bench if positions.get(e) != "GKP"]
+            outfield.sort(key=lambda e: -(points_of(e, gw) or 0.0))
+            return keepers + outfield
 
         lines = []
         for gw in sorted(self.squads):
             lineup = [e for e in self.lineups.get(gw, [])]
-            bench = [e for e in self.squads.get(gw, []) if e not in set(lineup)]
+            bench = substitution_order(
+                [e for e in self.squads.get(gw, []) if e not in set(lineup)], gw
+            )
             captain = self.captains.get(gw)
             chip = f" [{self.chips[gw].upper()}]" if gw in self.chips else ""
             out = ", ".join(names.get(e, str(e)) for e in self.transfers_out.get(gw, []))
@@ -247,7 +261,7 @@ class Plan:
                     label(e, gw) + (" (C)" if e == captain else "") for e in players
                 )
                 lines.append(f"  {position}: {shown}")
-            lines.append("  bench: " + ", ".join(label(e, gw) for e in bench))
+            lines.append("  bench (GK, then sub order): " + ", ".join(label(e, gw) for e in bench))
         return "\n".join(lines)
 
 
@@ -336,6 +350,7 @@ def solve(
     transfers: dict[int, int] | None = None,
     terminal_value: pd.Series | None = None,
     terminal_bank_value: float = 0.0,
+    horizon_decay: float = 1.0,
     transfer_rules: TransferRules | None = None,
     time_limit: int = 120,
     mip_gap: float = DEFAULT_MIP_GAP,
@@ -392,6 +407,11 @@ def solve(
             the horizon, with the share measured by the paper manager.
         terminal_bank_value: Points per 0.1m left in the bank at the end of the horizon, so
             money kept back for a later move is not treated as wasted.
+        horizon_decay: The weight of each planned gameweek relative to the one before: the
+            k-th week's points, hits, banked transfers (at the flat price) and the horizon-end
+            values count ``horizon_decay**k``. 1.0, the default, weighs every week alike;
+            below 1 the plan leans on the near term, as the elite managers' transfers do
+            (``fpl study persona``). A per-transfer banked schedule is not discounted.
         time_limit: Solver time limit in seconds, a backstop behind ``mip_gap``.
         mip_gap: Relative optimality gap the solver stops at; the stopping rule that makes a
             plan reproducible whatever else the machine is doing.
@@ -656,11 +676,13 @@ def solve(
 
     # ------------------------------------------------------------------- objective
 
+    discounted = horizon_decay != 1.0
+    weight = {gw: horizon_decay**k if discounted else 1.0 for k, gw in enumerate(gameweeks)}
     contributions = []
     for gw in gameweeks:
         triple = chip_active("3xc", gw)
         for e in elements:
-            ep = points[e, gw]
+            ep = points[e, gw] * weight[gw] if discounted else points[e, gw]
             if ep == 0:
                 continue
             # Started players score once; the captain doubles, or triples under the chip. The
@@ -674,13 +696,14 @@ def solve(
             # Value the triple captain at the best available captain's points. Using a fixed
             # premium keeps the model linear; the pool re-scoring stage evaluates the real
             # distribution, which is what a triple captain should actually be chosen on.
-            best = max((points[e, gw] for e in elements), default=0.0)
+            best = max((points[e, gw] for e in elements), default=0.0) * weight[gw]
             contributions.append(best * triple)
 
     last = gameweeks[-1]
     if terminal_value is not None:
         for e in elements:
             worth = float(terminal_value.get(e, 0.0)) if e in terminal_value.index else 0.0
+            worth *= weight[last]
             if worth:
                 contributions.append(worth * squad[e, last])
     if terminal_bank_value:
@@ -688,16 +711,18 @@ def solve(
         final_bank = current.bank - pulp.lpSum(
             price[e] * bought[e, gw] - sell[e] * sold[e, gw] for e in elements for gw in gameweeks
         )
-        contributions.append(terminal_bank_value * final_bank)
+        contributions.append(terminal_bank_value * weight[last] * final_bank)
 
     if banked_transfer_values is None:
-        banked = banked_transfer_value * pulp.lpSum(free_transfers[gw] for gw in gameweeks)
+        banked = banked_transfer_value * pulp.lpSum(
+            (weight[gw] * free_transfers[gw] if discounted else free_transfers[gw]) for gw in gameweeks
+        )
     else:
         banked = _banked_schedule(problem, free_transfers, gameweeks, banked_transfer_values)
 
     problem += (
         pulp.lpSum(contributions)
-        - HIT_COST * pulp.lpSum(hits[gw] for gw in gameweeks)
+        - HIT_COST * pulp.lpSum((weight[gw] * hits[gw] if discounted else hits[gw]) for gw in gameweeks)
         + banked
     )
 

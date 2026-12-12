@@ -38,6 +38,11 @@ class PolicyConfig:
     banked_transfer_decay: float = 1.0
     terminal_beta: float = 0.0  # share of the projection beyond the horizon credited at its end
     terminal_bank_value: float = 0.0  # points per 0.1m left in the bank at the horizon's end
+    # Weight of each planned week relative to the one before (milp.solve). 1.0 weighs the eight
+    # weeks alike. The elite managers' buys follow next week's projection far more closely than
+    # the eight-week sum (`fpl study persona`), so this tests leaning on the near term: on
+    # panel.5, 0.85 lost 30 points a season (SE 27) and 0.7 lost 37 (SE 45). Not adopted.
+    horizon_decay: float = 1.0
     chip_floors: dict[str, float] | None = None  # None: the roadmap's defaults
     # "floors": flat floors. "continuation": the measured expected-best-later thresholds from a
     # chip-gains file (see `fpl backtest chips`), fitted with the replayed season left out.
@@ -93,6 +98,7 @@ class PolicyConfig:
             "banked_transfer_value": self.banked_transfer_value,
             "banked_transfer_values": self.banked_transfer_schedule(),
             "terminal_bank_value": self.terminal_bank_value,
+            "horizon_decay": self.horizon_decay,
         }
 
     def banked_transfer_schedule(self) -> tuple[float, ...] | None:
@@ -109,7 +115,7 @@ class PolicyConfig:
         default = PolicyConfig()
         parts = []
         for name in ("horizon", "bench_weight", "banked_transfer_value", "banked_transfer_decay",
-                     "terminal_beta", "terminal_bank_value"):
+                     "terminal_beta", "terminal_bank_value", "horizon_decay"):
             if getattr(self, name) != getattr(default, name):
                 parts.append(f"{name}={getattr(self, name)}")
         if self.chip_floors:

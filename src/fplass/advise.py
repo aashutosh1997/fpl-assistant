@@ -962,10 +962,12 @@ def _chip_lines(recommendation: Recommendation, names: dict[int, str]) -> list[s
                 captain = str(row.note).removeprefix("captain ").strip()
                 who = names.get(int(captain), captain) if captain.lstrip("-").isdigit() else ""
                 extra = f" (P90 +{row.now_upside:.1f}{', on ' + who if who else ''})"
-            if row.scheduled == gw:
+            # A column with an unscheduled chip in it holds NaN and floats, not None and ints.
+            scheduled = int(row.scheduled) if pd.notna(row.scheduled) else None
+            if scheduled == gw:
                 verdict = "play it: it clears the floor"
-            elif row.scheduled:
-                verdict = f"held for GW{row.scheduled}, where it is worth more"
+            elif scheduled:
+                verdict = f"held for GW{scheduled}, where it is worth more"
             elif row.short_by > 0:
                 verdict = f"hold, short by {row.short_by:.1f}"
             else:

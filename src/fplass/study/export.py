@@ -9,7 +9,11 @@ decisions if they were kept, so ``fpl study export`` writes:
     and selling, and the cohort's size. Small, and what a layer would read.
 ``data/snapshots/managers/<season>/<table>.csv.gz``
     The managers database's tables, ids only, for anything that needs single decisions —
-    the imitation stage of a reinforcement-learning planner among them.
+    the imitation stage of a reinforcement-learning planner among them. Large: committed
+    monthly and at the season's end.
+``data/snapshots/personas/<season>/<table>.csv.gz``
+    The named managers' decisions alone (``fpl study persona``): a few kilobytes, so they can
+    be committed every week, and next season's personas start with this one's.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ log = logging.getLogger(__name__)
 ELITE = SNAPSHOTS / "elite"
 MANAGERS = SNAPSHOTS / "managers"
 RAW_TABLES = ("manager_entries", "manager_leagues", "manager_gw", "manager_transfers", "manager_picks")
+# Tables without a season: exported for the season's managers.
+RAW_ENTRY_TABLES = ("manager_past", "manager_named")
 EXPORTED_COHORTS = ("prior10k", "prior50k", "deadline", "now")
 
 
@@ -54,6 +60,22 @@ def export_raw(con, season: str, *, out_dir: Path = MANAGERS) -> list[Path]:
         path = target / f"{table}.csv.gz"
         con.execute(
             f"COPY (SELECT * FROM m.{table} WHERE season = '{season}' ORDER BY ALL) "
+            f"TO '{path}' (FORMAT CSV, HEADER, COMPRESSION GZIP)"
+        )
+        paths.append(path)
+        log.info("%s -> %s (%.1f MB)", table, path, path.stat().st_size / 1e6)
+    present = {
+        r[0] for r in con.execute(
+            "SELECT table_name FROM duckdb_tables() WHERE database_name = 'm'"
+        ).fetchall()
+    }
+    for table in RAW_ENTRY_TABLES:
+        if table not in present:
+            continue
+        path = target / f"{table}.csv.gz"
+        con.execute(
+            f"COPY (SELECT * FROM m.{table} WHERE entry IN "
+            f"(SELECT entry FROM m.manager_entries WHERE season = '{season}') ORDER BY ALL) "
             f"TO '{path}' (FORMAT CSV, HEADER, COMPRESSION GZIP)"
         )
         paths.append(path)

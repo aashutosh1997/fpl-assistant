@@ -330,3 +330,143 @@ def test_ownership_calibration_splits_by_band_and_flag():
     assert list(weekly.index) == [2, 3]
     assert weekly.loc[2, "20% or more"] == pytest.approx(2.0)
     assert any("weekly ratio" in line for line in signal.ownership_text(table, weekly))
+
+
+# ------------------------------------------------------------------------------ personas
+
+from fplass.study import persona  # noqa: E402
+
+
+def test_past_season_names_are_the_six_before():
+    assert persona.past_season_names("2026-27") == [
+        "2020/21", "2021/22", "2022/23", "2023/24", "2024/25", "2025/26"
+    ]
+
+
+def test_the_elite_pool_is_chosen_on_past_seasons_only(tmp_path):
+    path = tmp_path / "managers.duckdb"
+    con = store.connect_managers(path)
+    con.execute(
+        "INSERT INTO manager_entries (season, entry, source, weight) VALUES "
+        "('2026-27', 1, 'top', 1), ('2026-27', 2, 'band', 4), ('2026-27', 3, 'top', 1), "
+        "('2026-27', 4, 'league', 1)"
+    )
+    names = persona.past_season_names("2026-27")
+    rows = []
+    for entry, ranks in {
+        1: [5_000, 20_000, 40_000, 9_000, 300_000, 900_000],  # four inside 50k
+        2: [60_000] * 2 + [30_000] * 4,  # four inside 50k, none inside 10k
+        3: [5_000] * 3 + [80_000] * 3,  # three: out, however good
+        4: [1_000] * 6,  # not ranked by the crawl: a league member
+    }.items():
+        rows += [(entry, n, 2_300, r) for n, r in zip(names, ranks, strict=True)]
+    # An older season does not count toward the six.
+    rows.append((3, "2019/20", 2_500, 100))
+    con.executemany("INSERT INTO manager_past VALUES (?, ?, ?, ?)", rows)
+    con.close()
+    reader = duckdb.connect()
+    store.attach_managers(reader, path)
+    pool = persona.elite_pool(reader, "2026-27")
+    assert set(pool["entry"]) == {1, 2}
+    assert pool.set_index("entry").loc[2, "weight"] == 4
+    assert pool.set_index("entry").loc[1, "top10k"] == 2
+
+
+def _planted_sets(beta, n_sets=600, size=30, seed=3, entries=None, gws=None):
+    rng = np.random.default_rng(seed)
+    rows, frames = [], []
+    for i in range(n_sets):
+        gw = int(gws[i]) if gws is not None else 1 + i % 10
+        elements = list(range(i * size, (i + 1) * size))
+        X = rng.normal(size=(size, len(beta)))
+        u = X @ np.asarray(beta)
+        p = np.exp(u - u.max())
+        p /= p.sum()
+        chosen = elements[int(rng.choice(size, p=p))]
+        entry = int(entries[i]) if entries is not None else i % 40
+        rows.append((entry, gw, elements, chosen))
+        frames.append(pd.DataFrame(X, columns=[f"f{j}" for j in range(len(beta))],
+                                   index=pd.MultiIndex.from_product([[gw], elements])))
+    features = pd.concat(frames)
+    return persona.ChoiceSets.build(rows, features, tuple(features.columns))
+
+
+def test_the_logit_recovers_planted_weights_and_its_probabilities_sum_to_one():
+    sets = _planted_sets([1.5, -0.8, 0.0])
+    logit = persona.fit_logit(sets, mu=np.zeros(3), sd=np.ones(3), lam=0.01)
+    assert logit.beta == pytest.approx([1.5, -0.8, 0.0], abs=0.2)
+    p = logit.probabilities(sets)
+    assert np.add.reduceat(p, sets.starts) == pytest.approx(np.ones(len(sets)))
+    scores = persona.score_sets(p, sets)
+    assert scores["rank"].between(0, 29).all()
+    # Better than a uniform guess, by a margin a planted signal this strong must clear.
+    assert scores["nats"].mean() > 0.3
+
+
+def test_a_subset_keeps_each_set_whole():
+    sets = _planted_sets([1.0, 0.5], n_sets=50, size=7)
+    half = sets.subset(sets.gw <= 5)
+    assert len(half) == int((sets.gw <= 5).sum())
+    assert half.sizes.sum() == len(half.elements) == len(half.X)
+    # The chosen row still points at the chosen element (a set is known by its first element).
+    original = dict(zip(sets.elements[sets.starts], sets.elements[sets.chosen], strict=True))
+    for first, chosen in zip(half.elements[half.starts], half.elements[half.chosen], strict=True):
+        assert original[first] == chosen
+
+
+def test_a_strong_shrink_makes_the_personal_fit_the_pools():
+    sets = _planted_sets([1.0, -0.5], n_sets=400, size=10, gws=np.arange(400) // 40 + 1)
+    table = persona.individual_style(sets, lams=(1e6,), min_moves=5, min_weeks=3, max_managers=10)
+    assert table.loc[0, "difference"] == pytest.approx(0.0, abs=1e-3)
+
+
+def test_two_planted_styles_beat_one_and_one_style_does_not_split():
+    entries = np.repeat(np.arange(60), 20)
+    gws = np.tile(np.arange(1, 21), 60)
+    styles = np.where(entries < 30, 0, 1)
+    a = _planted_sets([2.0, 0.0], n_sets=1200, size=12, seed=5, entries=entries, gws=gws)
+    b = _planted_sets([0.0, 2.0], n_sets=1200, size=12, seed=6, entries=entries, gws=gws)
+    mixed = persona.ChoiceSets.concat([a.subset(styles == 0), b.subset(styles == 1)])
+    table = persona.several_styles(mixed, (1, 2)).set_index("styles")
+    assert table.loc[2, "vs_one"] > 2 * table.loc[2, "se"] > 0
+    same = persona.ChoiceSets.concat([a.subset(styles == 0), a.subset(styles == 1)])
+    table = persona.several_styles(same, (1, 2)).set_index("styles")
+    assert table.loc[2, "vs_one"] < 2 * table.loc[2, "se"] + 1e-6
+
+
+def test_predictions_keep_the_last_before_each_deadline_and_score_once_it_passes(tmp_path):
+    path = tmp_path / "log.csv"
+    first = pd.DataFrame([
+        {"entry": 7, "gw": 5, "sell": 1, "p_sell": 0.5, "buy": 20, "p_buy": 0.6, "buy_rank": 0, "model_pick": 20},
+        {"entry": 7, "gw": 5, "sell": 1, "p_sell": 0.5, "buy": 21, "p_buy": 0.2, "buy_rank": 1, "model_pick": 20},
+        {"entry": 7, "gw": 5, "sell": 2, "p_sell": 0.3, "buy": 22, "p_buy": 0.7, "buy_rank": 0, "model_pick": 23},
+    ])
+    persona.log_predictions(first, path, pd.Timestamp("2026-09-01T10:00Z"))
+    later = first.assign(p_sell=first["p_sell"] / 2)
+    logged = persona.log_predictions(later, path, pd.Timestamp("2026-09-01T12:00Z"))
+    assert len(logged) == 3 and logged["made_at"].nunique() == 1
+
+    moves = pd.DataFrame({"entry": [7, 7], "gw": [5, 6], "element_out": [2, 3], "element_in": [22, 30]})
+    chips = pd.DataFrame({"entry": [7], "gw": [6], "chip": ["wildcard"]})
+    habits = pd.DataFrame({"entry": [7, 7], "gw": [5, 6]})
+    sixth = first.assign(gw=6)
+    record = persona.score_predictions(pd.concat([logged, sixth]), moves, chips, habits).set_index("gw")
+    # GW5: sold the second-listed player, bought the one named first for him.
+    assert record.loc[5, "sale_first"] == 0 and record.loc[5, "sale_listed"] == 1
+    assert record.loc[5, "buy_first"] == 1
+    # GW6 was a Wildcard: not scored.
+    assert pd.isna(record.loc[6, "sale_first"])
+
+
+def test_named_managers_are_studied_whatever_their_source(tmp_path):
+    path = tmp_path / "managers.duckdb"
+    con = store.connect_managers(path)
+    con.execute(
+        "INSERT INTO manager_entries (season, entry, source, weight, past_rank_last) VALUES "
+        "('2026-27', 1, 'band', 4, 900000), ('2026-27', 2, 'band', 4, 900000)"
+    )
+    con.execute("INSERT INTO manager_named (entry, label) VALUES (2, 'someone')")
+    members = crawl.decision_members(con, crawl.CrawlConfig())
+    assert members == [2]
+    assert crawl.named_entries(con) == {2}
+    con.close()

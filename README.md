@@ -58,6 +58,7 @@ python -m fplass.cli backtest ownership            # does the crowd's ownership 
 python -m fplass.cli backtest odds --workers 9     # does the betting market know the goals better
 python -m fplass.cli study gap                     # the planner against real managers, by rank
 python -m fplass.cli study signal                  # do top managers' holdings predict model misses
+python -m fplass.cli study persona --add 3054      # follow a manager; the elite style, predicted
 ```
 
 Your team id is the number in your `fantasy.premierleague.com/entry/<ID>/` URL. Everything uses
@@ -551,6 +552,78 @@ so `fpl plan` now takes the coming round's expected goals from the market
 match's prices turned into two scoring rates and recalibrated by the nine-season fit. The weeks
 after keep the team model's. The prices are usually out two or three days before a round; a
 plan made earlier says it used the model's goals. `--no-odds` turns it off.
+
+### Personas: the managers who are good every year
+
+`fpl study persona` studies the managers who finish high every season rather than this one:
+every crawled manager with four or more of the last six seasons inside the top 50,000 (403
+managers, 302 with decisions read), chosen on past seasons alone so this season's results cannot
+pick them. Named managers can be followed whatever their rank (`--add <entry>`). The first is
+Harry Daniels (entry 3054): 15,460 points over 2020/21–2025/26, the most of the 33,258 crawled
+managers who played all six, with five top-10k finishes (3,819, 1,345, 510, 5,401, 6,470, then
+26,743). This season he was 244,542th after GW14.
+
+Only this season's decisions exist anywhere: FPL deletes picks and transfers when a season ends.
+So the named managers' own are archived under `data/snapshots/personas/` (a few kilobytes, for a
+weekly commit), and before each deadline their likely sale and buy is logged there and scored
+once the deadline passes.
+
+**The model backs their transfers but rarely names their player.** Net moves outside Wildcards
+and Free Hits, GW2–14, with the model as it stood at each deadline:
+
+| | Harry Daniels | Elite pool | Last season's top 10k |
+|---|---|---|---|
+| Moves | 12 | 3,151 | 9,366 |
+| The model's 8-week gain is positive | 83% | 82% | 79% |
+| The buy's percentile among affordable players, by the model | 98th | 96th | 96th |
+| The same player the model would have bought | 17% | 19% | 19% |
+| Actual gain over the model's pick for the same sale, 4 weeks | +1.6 | +0.2 | +0.6 |
+
+On captaincy the pool agreed with the model in 72% of weeks, and its captains scored 7.26 a week
+against the model's 7.10. Harry overruled it in five weeks of fourteen, mostly for Haaland, and
+gained 12 points.
+
+**Their choices are predictable, and they lean on next week.** Given the player sold, a
+conditional logit picks the buy from about 215 affordable players. Fitted on the pool, scored on
+gameweeks the fit did not see:
+
+| Ranking the candidates by | Named first | In the top 5 |
+|---|---|---|
+| The model's eight-week projection | 31% | 74% |
+| ... and its next-week projection | 42% | 81% |
+| Ownership and this week's transfers alone | 41% | 84% |
+| All eight inputs: the elite style | **55%** | **89%** |
+
+Per standard deviation the style weights the model's next-week projection +2.65 and its
+eight-week sum +0.30. Sales are harder: the style names the sold player first 40% of the time
+from a 14-man squad (7% by chance), the model's projections alone 11%. What decides a sale is
+mostly not in these inputs.
+
+**One style, not personalities.** Fitted to each of 80 managers with eight or more buys and
+shrunk toward the pool, personal models predicted their own held-out weeks worse than the pool's
+at every strength of shrinkage (−0.21, −0.08, −0.02 nats a choice; better for 30–45% of them). A
+mixture of two styles did no better than one on held-out weeks (+0.005, SE 0.008), and three did
+worse. Through GW13 two styles had looked real (+0.022, SE 0.008); one more week of data removed
+it, which is why the bar is held-out likelihood at two standard errors. Harry's tuned model named
+his buy first in 7 of 12 held-out moves, the shared style in 8. A season of a manager's decisions
+is too little to tell them from their peers.
+
+**The lesson, tested: leaning on next week does not pay the planner.** `horizon_decay` weighs
+each planned week at a fraction of the one before: points, hits and banked transfers alike.
+Replayed over nine seasons on panel.5, against the default replayed with the same code:
+
+| Each later week worth | Points a season | Against weighing all alike | Seasons up | Hits a season |
+|---|---|---|---|---|
+| 1.0, the default | 2,250 | | | 2.6 |
+| 0.85 | 2,220 | −30 (SE 27) | 5 of 9 | 0.8 |
+| 0.7 | 2,213 | −37 (SE 45) | 3 of 9 | 1.3 |
+
+Not adopted: both lose, and the stronger lean loses more. The elite managers' lean on next week
+probably rides on what they know at the deadline and the replay does not (who is fit, who will
+start), so copying the lean without that knowledge only shortens the plan. The control matters:
+the stored default trace (2,246) came from slightly earlier code, and differed by −34 to +90 a
+season. Today's code replays to 2,250, deterministically (the first eight weeks of two seasons
+were identical across runs on 2 and 9 workers).
 
 ### A learned policy, tested and not adopted
 
