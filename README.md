@@ -451,7 +451,26 @@ the three. 6 scores less than 4 and 8 more, an order no smooth effect would give
 seasons swing by over 200 points between prices (2023-24 lost 209 at 8, 2018-19 gained 231).
 Eight became the default on 19 December for the same reason as 0.75: it plays like the elite,
 and its points are within the noise. Earlier replays were played at four, and their trace files
-now say `hit_price=4.0`. The new default has not been replayed under each season's own rules.
+now say `hit_price=4.0`.
+
+Under each season's own rules, where seven of the nine seasons let a manager bank only two
+transfers, the price matters more: the default scores 2,246 a season against 2,194 for 0.75
+with hits at four (+52, SE 28, up in 5 of 9) and 2,193 for the flat price (+53, SE 27, up in 7
+of 9), taking 4.0 hits a season against 19.9 and 18.8.
+
+The elite's figures cover only GW2–15, and transfers pile up in the second half of a season,
+so the fair comparison is the replay over the same weeks:
+
+| GW2–15 only | Transfers held | Weeks at the cap | Rolls / one move / two or more | Transfers a week | Weeks with a hit |
+|---|---|---|---|---|---|
+| **The default: decay 0.75, hits at 8** | **2.6** | 9% | 44% / 33% / 22% | 0.93 | 10% |
+| Decay 0.75, hits at 4 | 2.5 | 6% | 41% / 26% / 33% | 1.42 | 24% |
+| Flat 3.0, hits at 4 | 3.7 | 49% | 39% / 55% / 6% | 0.71 | 2% |
+| *The elite pool* | 2.4 | 5% | 44% / 31% / 25% | 0.88 | 1% |
+
+Over the same weeks the default holds and spends almost exactly as the elite do. What remains
+is hits early in the season, in one week in ten against their one in a hundred; from GW16 on
+the replay takes one in 2% of weeks.
 
 The flat run scores 11 a season more than the last replay of the default (2,250, 12 December):
 +1.5 from the final-gameweek fix, and +86 in 2021-22, which split from the earlier replay at a
@@ -490,61 +509,80 @@ builds each season's points-to-rank curve, and places the replay under that seas
 
 | Season | Paper manager | Implied rank | Top 10k took | Top 100k | Top 1M | Behind top 10k |
 |---|---|---|---|---|---|---|
-| 2017-18 | 2,063 | 711k | 2,314 | 2,213 | 2,022 | −251 |
-| 2018-19 | 2,146 | 522k | 2,385 | 2,269 | 2,082 | −239 |
-| 2019-20 | 2,045 | 1.4M | 2,359 | 2,266 | 2,090 | −314 |
-| 2020-21 | 2,225 | 749k | 2,492 | 2,392 | 2,187 | −267 |
-| 2021-22 | 2,307 | 629k | 2,626 | 2,505 | 2,233 | −319 |
-| 2022-23 | 2,268 | 1.9M | 2,606 | 2,528 | 2,355 | −338 |
-| 2023-24 | 2,376 | 482k | 2,573 | 2,486 | 2,304 | −197 |
-| 2024-25 | 2,348 | 995k | 2,599 | 2,512 | 2,347 | −251 |
-| 2025-26 | 1,959 | 4.8M | 2,398 | 2,327 | 2,191 | −439 |
+| 2017-18 | 2,170 | 201k | 2,314 | 2,213 | 2,023 | −144 |
+| 2018-19 | 2,219 | 210k | 2,385 | 2,269 | 2,082 | −166 |
+| 2019-20 | 2,035 | 1.5M | 2,359 | 2,266 | 2,090 | −324 |
+| 2020-21 | 2,239 | 665k | 2,492 | 2,392 | 2,187 | −253 |
+| 2021-22 | 2,244 | 937k | 2,626 | 2,505 | 2,233 | −382 |
+| 2022-23 | 2,319 | 1.3M | 2,606 | 2,528 | 2,355 | −287 |
+| 2023-24 | 2,390 | 410k | 2,573 | 2,486 | 2,304 | −183 |
+| 2024-25 | 2,565 | 28k | 2,599 | 2,512 | 2,347 | −34 |
+| 2025-26 | 2,037 | 3.4M | 2,398 | 2,327 | 2,191 | −361 |
 
-- **The paper manager typically finishes around 750k, about 270 points short of the top 10k.**
-  That is an ordinary good season, not an elite one, and with ±40 points of path noise each
-  season's rank is loose: 40 points near the top-1M line is worth hundreds of thousands of places.
+- **The paper manager's median finish is about 665k, 253 points short of the top 10k** (the
+  planner of 19 December: decay 0.75, hits at 8). With the flat price and hits at four it was
+  about 750k and 270 short. That is an ordinary good season, not an elite one, and with ±40
+  points of path noise each season's rank is loose: 40 points near the top-1M line is worth
+  hundreds of thousands of places. Its best season, 2024-25, came within 34 points of the top
+  10k.
 - **Every chip is played in every season**, now that held chips no longer compete for the last
   week of their window (above). Before that fix the 2019-20 Triple Captain went unplayed.
 
-This season, after GW10 (the paper manager under 2026-27's fixed rules):
+This season, after GW15 (the paper manager under 2026-27's fixed rules, the planner of 19
+December):
 
 | | Points | Captain | Bench left | Overall rank |
 |---|---|---|---|---|
-| Last season's top 10k (763 managers, weighted) | 701 | 81 | 100 | 99k (median) |
-| Your mini-leagues | 605 | | 97 | 2.1M |
-| You | 603 | | 92 | 2.7M |
-| FPL average, every manager | 563 | | | 4.7M implied |
-| **Paper manager** | **538** | **57** | 86 | **6.0M implied** |
+| Last season's top 10k (929 managers, weighted) | 964 | 111 | 149 | 82k (median) |
+| Your mini-leagues | 849 | | 137 | 1.7M |
+| You | 833 | | 139 | 3.1M |
+| FPL average, every manager | 790 | | | 5.0M |
+| **Paper manager** | **841** | **79** | 156 | **2.8M implied** |
 
-The rank curve is built from the crawled managers plus nine deep pages of the overall standings,
-read before GW11 started. Given 603 points it returns exactly the real rank, 2,664,411. Every
-week's picks were read for last season's top 50k (3,461 managers), so the cohort's captaincy is
-measured, not estimated.
+GW16 had started when this was run, so the rank curve is built from the crawled managers alone,
+without the deep pages of the overall standings; at GW10, with them, it returned the real rank
+of a 603-point team exactly. Every week's picks were read for last season's top 50k, so the
+cohort's captaincy is measured, not estimated.
 
-- **Captaincy is 24 of the 163 points.** The paper manager chose the cohort's most popular captain
-  in eight weeks of ten. The other two cost 21: Mbeumo (11) in GW2 when 84% of the cohort had
-  Fernandes (23), and Palmer (−1) in GW8 when 74% had Haaland (8).
-- **The squad is the other 139.** By the model's own numbers its team and the cohort's starting
-  elevens were worth the same: 530 and 524 expected over the ten weeks. Its team scored 538. The
-  cohort's scored 701, a third more than the model expected.
-- **Within one season, the players top managers hold beat the model.** For GW2–10, likely starters
+- **Captaincy is 32 of the 123 points to last season's top 10k; the squad is the other 89.** The
+  paper manager took no hits. It chose the cohort's most popular captain in 10 weeks of 15.
+- **The squad gap is the elite knowing more than the projection, and it was all in the first ten
+  weeks.** By the model's own numbers, the elevens each side fielded (captain included) were
+  worth about the same; the elite's scored far more than that until GW10, then no more than the
+  model's:
+
+  | Model's expected → scored | GW1–5 | GW6–10 | GW11–15 | GW1–15 |
+  |---|---|---|---|---|
+  | Last season's top 10k (762 with every week's picks) | 267 → 371 | 257 → 329 | 259 → 262 | 784 → 963 (×1.23) |
+  | Paper manager | 271 → 299 | 268 → 265 | 263 → 256 | 802 → 820 (×1.02) |
+
+  Early in a season the model knows least: who has won a place, a new role, a new signing, set
+  pieces. The top managers carry that in from pre-season; the model has to learn it from matches.
+  Five weeks is a short run, so whether the gap stays closed needs the rest of the season.
+- **Their transfers are no better than the model's.** For each sale a top manager made, outside
+  Wildcard and Free Hit weeks, the player they bought scored 0.5 points more over four weeks
+  than the model's own best replacement on the same budget (SE 1.7, 10,305 moves by last season's
+  top 10k; `fpl study report`). The moves the model opposed and that worked were mostly players
+  who beat their projection (6% of moves), news on the player sold (3.5%, the model cannot see
+  flags in this replay) and minutes (1.4%).
+- **Within one season, the players top managers hold beat the model.** For GW2–15, likely starters
   not flagged at the deadline, actual over projected by the share of last season's top 50k holding
   the player (`fpl study signal`):
 
   | Held by | Player-weeks | Actual ÷ projected | Weeks above one |
   |---|---|---|---|
-  | none | 421 | 0.96 | 4 of 9 |
-  | under 5% | 976 | 1.02 | 4 of 9 |
-  | 5–20% | 208 | 1.11 | 6 of 9 |
-  | 20% or more | 172 | **1.28** (weekly SE 0.11) | 7 of 9 |
+  | none | 653 | 0.93 | 6 of 14 |
+  | under 5% | 1,539 | 1.02 | 8 of 14 |
+  | 5–20% | 279 | 1.15 | 10 of 14 |
+  | 20% or more | 278 | **1.16** (weekly SE 0.08) | 9 of 14 |
 
-  Flagged players are a separate story: projected at 210 points, they scored 67. The study panel
-  cannot see flags; the live model can. Part of the 20%-or-more band is minutes (95% played an
-  hour, against 89% predicted), and it rests on few players: cheap defenders and keepers the
-  cohort found early (Groß, De Cuyper, Konsa, Raya, Calafiori) and Haaland.
-- **But it does not yet sharpen the forecast.** The held-out test in `fpl study signal` adds the
-  cohort's holdings and net buying to the projection, one gameweek out at a time: points RMSE
-  improves by 0.015 (SE 0.016, better in 6 of 9 weeks). Not a signal by the bar of two SEs.
+  At GW10 the top band stood at 1.28, so the five weeks since have pulled it down, as the elevens
+  above show. Flagged players are a separate story: projected at 297 points, they scored 117. The
+  study panel cannot see flags; the live model can.
+- **But the top managers' holdings do not sharpen the forecast.** Added to the projection one
+  gameweek out at a time, they improve points RMSE by 0.0046 (SE 0.0075, better in 8 of 14
+  weeks). The whole crowd's ownership does a little better (+0.008, SE 0.004, better in 10 of 14),
+  the same small, steady signal the nine seasons show next.
 - **Across nine seasons, the whole crowd's ownership carries the same information, smaller and
   steady.** Likely starters in every replayed deadline (68,000 player-weeks), by the share of all
   managers owning the player:
@@ -558,10 +596,12 @@ measured, not estimated.
   within each band of expectation the least-owned score 7–10% below it and the most-owned 3–13%
   above.
 
-**What this says.** The model's chances are honest given its inputs, and it picks the
-captain the top managers pick most weeks. What it lacks is what managers know at the deadline:
-who is fit, who is nailed, and who is in form. Ownership tracks that, steadily over nine seasons;
-the next section tests it, and the betting market, as inputs.
+**What this says.** The model's chances are honest given its inputs, it picks the captain the
+top managers pick most weeks, and when they sell a player it buys as well as they do. What it
+lacks is what managers know: who is fit, who is nailed, who is in form, and above all, early in
+a season, who has won a place or a new role. That knowledge, not the planner's handling of
+transfers, is the gap to the top 10k. Ownership tracks it, steadily over nine seasons; the next
+section tests it, and the betting market, as inputs.
 
 ### Outside cues: the crowd's ownership and the betting market
 
