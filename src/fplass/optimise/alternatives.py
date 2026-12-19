@@ -86,16 +86,25 @@ def distinct_plans(
     *,
     pool_size: int = 8,
     chip: str | None = None,
+    move_counts: tuple[int, ...] = (2, 3),
 ) -> list[Plan]:
     """Up to ``pool_size`` plans that each field a different squad in ``gameweek``, plus roll.
 
     Args:
         solve: Solves the plan with every shared argument already bound; called with
-            ``forbidden=`` for the pool and ``lock=`` for the roll reference.
+            ``forbidden=`` for the pool, ``transfers=`` for the multi-move weeks and ``lock=``
+            for the roll reference.
         gameweek: The coming gameweek, the decision being made now.
         current: The squad held, which rolling keeps.
         chip: The chip the roadmap plays in ``gameweek``, if any. Under a wildcard or free hit
-            every candidate rebuilds the squad, so there is no roll to add.
+            every candidate rebuilds the squad, so there is no roll or move count to add.
+        move_counts: Numbers of moves this week whose best plan is added to the pool when the
+            free transfers cover them. The pool is found under the planner's price on a banked
+            transfer, which almost never spends two in a week: at five banked it held a stockpile
+            through whole replayed seasons while the best managers hold two or three. Before GW16
+            of 2026/27 the best three-move week, never offered, projected 2.3 points more that
+            week and 0.9 more over eight than the one-move week the planner chose. The ranking
+            that follows judges them all alike, so the trade-off is shown rather than assumed.
     """
     plans: list[Plan] = []
     forbidden: list[dict[int, list[int]]] = []
@@ -105,6 +114,21 @@ def distinct_plans(
             break
         plans.append(plan)
         forbidden.append({gameweek: list(plan.squads[gameweek])})
+
+    if chip not in SQUAD_CHIPS and current.players:
+        fielded = {tuple(sorted(p.squads[gameweek])) for p in plans}
+        made = {len(p.transfers_in.get(gameweek, [])) for p in plans}
+        for count in move_counts:
+            if count > current.free_transfers or count in made:
+                continue
+            plan = solve(transfers={gameweek: count})
+            if plan.status not in USABLE or gameweek not in plan.squads:
+                continue
+            squad = tuple(sorted(plan.squads[gameweek]))
+            if squad in fielded:
+                continue
+            fielded.add(squad)
+            plans.append(plan)
 
     if chip not in SQUAD_CHIPS and current.players and not any(is_roll(p, gameweek) for p in plans):
         roll = solve(lock={gameweek: sorted(current.elements)})

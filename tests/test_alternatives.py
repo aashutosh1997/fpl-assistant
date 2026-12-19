@@ -265,3 +265,39 @@ def test_the_report_leads_with_the_ranked_options_and_their_paths():
     assert "Option #1: Wissa -> Saka" in report
     assert "Option #3 (reference)" in report
     assert "TRANSFER" not in report
+
+
+# ------------------------------------------------------------------ the pool
+
+
+def test_the_pool_offers_the_best_two_and_three_move_weeks_the_free_transfers_cover():
+    """The planner's price on a banked transfer keeps multi-move weeks out of its own pool, so
+    the best two- and three-move weeks are added for the ranking to judge, never as hits."""
+    from fplass.optimise.alternatives import distinct_plans
+    from fplass.optimise.milp import SquadState
+
+    owned = [1, 2, 3, 4]
+
+    def fake_solve(**kwargs):
+        if "forbidden" in kwargs:
+            if len(kwargs["forbidden"]) >= 2:  # the pool runs dry after two one-move plans
+                return Plan(
+                    squads={}, lineups={}, captains={}, transfers_in={}, transfers_out={},
+                    hits={}, chips={}, objective=0.0, expected_points={}, status="Infeasible",
+                )
+            n = len(kwargs["forbidden"])
+            return make_plan([1, 2, 3, 10 + n], bought=[10 + n], sold=[4])
+        if "transfers" in kwargs:
+            count = kwargs["transfers"][GWS[0]]
+            new = [20 + count * 2 + i for i in range(count)]
+            return make_plan(owned[: 4 - count] + new, bought=new, sold=owned[4 - count:])
+        return make_plan(owned)  # the roll, locked to the squad held
+
+    def counts(free_transfers: int) -> list[int]:
+        state = SquadState(players={e: 50 for e in owned}, bank=0, free_transfers=free_transfers)
+        plans = distinct_plans(fake_solve, GWS[0], state, pool_size=4)
+        return sorted(len(p.transfers_in.get(GWS[0], [])) for p in plans)
+
+    assert counts(5) == [0, 1, 1, 2, 3]
+    assert counts(2) == [0, 1, 1, 2]
+    assert counts(1) == [0, 1, 1]

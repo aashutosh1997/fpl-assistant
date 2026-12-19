@@ -142,3 +142,70 @@ def test_flags_apply_to_the_gameweeks_they_describe():
     # No date, or gone: out for the whole horizon.
     assert list(status[3]) == ["i", "i", "i"]
     assert list(status[4]) == ["u", "u", "u"]
+
+
+def test_availability_ceiling_reads_the_flags():
+    from fplass.features.minutes import availability_ceiling
+
+    ceiling = availability_ceiling(
+        pd.RangeIndex(5),
+        status=pd.Series(["a", "d", "d", "i", "u"]),
+        chance_of_playing=pd.Series([None, 75, None, 50, None]),
+    )
+    assert list(ceiling) == [1.0, 0.75, 0.5, 0.0, 0.0]
+
+
+def _club_with_doubts():
+    """A sixteen-man club whose three flagged players leave it short of eleven after the news."""
+    rows = [[0.08, 0.12, 0.80]] * 8 + [[0.55, 0.20, 0.25]] * 5 + [[0.04, 0.06, 0.90]] * 3
+    status = pd.Series(["a"] * 13 + ["d"] * 3)
+    chance = pd.Series([None] * 13 + [75] * 3)
+    after_news = apply_availability(predictions(rows), status=status, chance_of_playing=chance)
+    return after_news, status, chance
+
+
+def test_the_lineup_step_lifted_flagged_players_past_their_ceiling():
+    """The bug: filling the club back to eleven lifted the doubts with everyone else."""
+    after_news, _, _ = _club_with_doubts()
+    lifted = calibrate_to_lineup(after_news, pd.Series(["x"] * 16))
+    flagged = lifted.iloc[13:]
+    assert ((flagged["p_full"] + flagged["p_cameo"]) > 0.80).all()
+
+
+def test_flagged_players_are_held_while_the_club_is_filled_around_them():
+    from fplass.features.minutes import availability_ceiling, enforce_ceiling
+
+    after_news, status, chance = _club_with_doubts()
+    ceiling = availability_ceiling(after_news.index, status=status, chance_of_playing=chance)
+    held = calibrate_to_lineup(
+        after_news, pd.Series(["x"] * 16), fixed=(ceiling < 1.0).to_numpy()
+    )
+    held = enforce_ceiling(held, ceiling.to_numpy())
+
+    flagged = held.iloc[13:]
+    assert ((flagged["p_full"] + flagged["p_cameo"]) <= 0.75 + 1e-9).all()
+    pd.testing.assert_frame_equal(
+        flagged[["p_full", "p_cameo"]], after_news.iloc[13:][["p_full", "p_cameo"]]
+    )
+    # The club still fields its eleven: the others take up what the doubts cannot.
+    assert abs(held["p_full"].sum() - FULL_APPEARANCES_PER_TEAM) < 0.05
+    total = held["p_none"] + held["p_cameo"] + held["p_full"]
+    assert (total.sub(1.0).abs() < 1e-9).all()
+
+
+def test_without_flags_the_lineup_step_is_unchanged():
+    rows = [[0.2, 0.2, 0.6]] * 20
+    groups = pd.Series(["a"] * 20)
+    plain = calibrate_to_lineup(predictions(rows), groups)
+    none_held = calibrate_to_lineup(predictions(rows), groups, fixed=np.zeros(20, dtype=bool))
+    pd.testing.assert_frame_equal(plain, none_held)
+
+
+def test_the_ceiling_only_ever_scales_down():
+    from fplass.features.minutes import enforce_ceiling
+
+    before = predictions([[0.04, 0.32, 0.64], [0.50, 0.20, 0.30], [0.10, 0.10, 0.80]])
+    after = enforce_ceiling(before, np.array([0.75, 0.75, 1.0]))
+    assert after["p_full"].iloc[0] + after["p_cameo"].iloc[0] == pytest_approx(0.75)
+    assert after["p_full"].iloc[0] / after["p_cameo"].iloc[0] == pytest_approx(2.0)
+    pd.testing.assert_frame_equal(after.iloc[1:], before.iloc[1:], check_dtype=False)

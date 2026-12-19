@@ -309,6 +309,8 @@ A cheaper stockpile is not spent more evenly. The first transfer still costs 3.0
 second much less, so the planner banks one and then moves two or three at once: under 0.75 the
 single-move weeks fall from 197 to 81 of 298 and the weeks with a hit rise from 9 to 46. The flat
 price is a brake on chasing projected gains that do not hold, and stays; the knob is left at 1.0.
+This grid was played with the phantom transfers described below; the re-run on the fixed rules,
+further down, narrows the losses without reversing them.
 
 What is left of the defender bias is no longer the within-team split. Likely-starting defenders
 play an hour less often than predicted (57.5% against a predicted 64% in the middle band, 80%
@@ -385,8 +387,8 @@ restart and the 2022-23 World Cup break; and 2025-26's top-up to five for AFCON.
 | Each season's own rules | 2,189 | 19.4 | −56 (SE 21, up in 2 of 9) |
 | Each season's own rules, with the chip fix below | 2,193 | 18.8 | |
 
-The planner pays for the rules it was tuned without: capped at two banked transfers, it pays 19
-points of hits a season against 2.
+The planner pays for the rules it was tuned without: capped at two banked transfers, it takes 19
+hits a season (78 points) against 1.7 (7 points).
 
 **The banked price, re-run on the fixed rules, no longer separates two from three.** The table
 above says three beats two by 40 a season (SE 17, seven seasons of nine). With the phantom
@@ -399,8 +401,48 @@ transfers gone:
 | Banked transfer 4.0 | 2,201 | −44 (SE 26, up in 3 of 9) | 3.7 |
 
 Three stays the default because it takes a seventh of the hits for the same points, not because
-it scores more. The decay schedules and the learned policy were measured with the phantom
-transfers and have not been re-run.
+it scores more. The learned policy was measured with the phantom transfers and has not been
+re-run.
+
+**The declining prices, re-run on the fixed rules: 0.75 draws level, and is now the default.**
+Replayed on 19 December with every fix to date, the final-gameweek fix below included, beside
+the elite pool's own 2026-27 (324 managers with four or more top-50k finishes in six seasons
+and every week crawled; GW2–15, Wildcard and Free Hit weeks left out of the move counts):
+
+| panel.5, 2026-27 rules fixed | Points a season | vs flat | Hits a season | Transfers held | Weeks at the cap | Rolls / one move / two or more | Weeks with a hit |
+|---|---|---|---|---|---|---|---|
+| Flat 3.0 | 2,261 | | 0.7 | 4.4 | 74% | 19% / 71% / 10% | 1% |
+| **Decay 0.75: the default** | **2,249** | −12 (SE 29, up in 3 of 9) | 18.6 | 2.8 | 14% | 36% / 25% / 39% | 24% |
+| Decay 0.5 | 2,232 | −29 (SE 35, up in 6 of 9) | 23.0 | 1.9 | 2% | 33% / 21% / 46% | 34% |
+| Decay 0.25 | 2,202 | −59 (SE 28, up in 1 of 9) | 28.2 | 1.4 | 0% | 22% / 24% / 55% | 44% |
+| *The elite pool, GW2–15* | | | 0.3 | 2.4 | 5% | 44% / 31% / 25% | 1% |
+
+The phantom transfers had inflated the losses (−48, −53 and −69 above) without reversing them.
+Every declining price earns 50–60 raw points a season more than the flat one from its extra
+moves, and the price decides how much of that goes back in hits: 74, 92 and 113 points a season,
+against 3. 0.5 wins a little in six seasons and loses 185 and 222 in two (median +6).
+
+0.75 became the default on 19 December for how it plays, not for points. It is level with the
+flat price within the noise (−12 a season, SE 29, median season −2; about −3 against 2021-22's
+idle-machine run, below), and it holds and spends the way the elite pool does, where the flat
+price sat at the cap three weeks in four and made one move nearly every week. The banked
+transfers the elite hold come from replaying each manager's transfers and hits under the rules,
+which reproduces every hit FPL charged them. It does not match them on hits: the elite took a
+hit in 1% of their weeks, and nine in ten took none at all, while 0.75 took one in 24% of the
+replayed weeks. It spends like them but does not wait like them once its bank is empty. The
+open test is a stiffer planning price on each hit. Every replay in this README before this one
+was played on the flat price, and their trace files are now tagged `banked_transfer_decay=1.0`.
+The default's replay under each season's own rules has not been run.
+
+The flat run scores 11 a season more than the last replay of the default (2,250, 12 December):
++1.5 from the final-gameweek fix, and +86 in 2021-22, which split from the earlier replay at a
+GW20 wildcard that both runs played with different squads. In the other eight seasons the two
+runs match deadline for deadline until the last gameweek comes into the horizon. Replayed alone
+on an idle machine, 2021-22 picks the earlier run's wildcard squad exactly, so the split came
+from load, most likely a solve that finishes inside its 90-second limit on an idle machine but
+not with eight workers on the M1's four fast and four slow cores. Taking the earlier run's 2,292
+for 2021-22, the flat price leads 0.75 by about 3 points rather than 12; the conclusion is the
+same. The 36 replays ran as one pool of eight processes in 2 h 27 min.
 
 **The planner lost a chip in most seasons.** The continuation floors price holding a chip for a
 better week later in its window, as if every later week were free for it. Only one chip can be
@@ -625,6 +667,40 @@ the stored default trace (2,246) came from slightly earlier code, and differed b
 season. Today's code replays to 2,250, deterministically (the first eight weeks of two seasons
 were identical across runs on 2 and 9 workers).
 
+### Four fixes found while planning GW16
+
+**Injury flags were undone at clubs with several doubts.** The lineup step fills each club to
+10.3 full appearances and three substitutes with a shared log-odds shift. A club with several
+flagged players fell short once the news was applied, and the shift that refilled it lifted the
+flagged players too. Before GW16, Calvert-Lewin, flagged 75%, came out 96% likely to feature,
+his flagged Leeds team-mates Justin and Gudmundsson 95% and 94%, and Sunderland's Isidor and Rigg
+100%. Players carrying news are now held where it left them while the club is filled around them,
+and a final ceiling stops every later step from lifting anyone past FPL's percentage. All five
+now sit at 75%, and their projections fell 0.4–0.9 points (Calvert-Lewin 3.78 to 3.06, Isidor
+3.25 to 2.38). Historical panels carry no flags, so the replays are unchanged.
+
+**A player bought twice was priced from his first purchase.** The API lists transfers newest
+first, and reading them in that order let the oldest purchase win. They are now replayed oldest
+first, so the latest purchase sets the selling price: a striker bought at 9.0m and again at 9.1m,
+now 9.3m, sells for 9.2m, not 9.1m.
+
+**Transfers carried out of the season's last gameweek were priced like any other.**
+`milp.solve(final_gameweek=...)` gives the balance after the last gameweek no value, and the
+advisor and the replay both pass it. Six of nine replayed seasons went into their final week
+holding five and used one or two of them. Replayed with the fix, they use all five, for +1.5
+points a season (SE 6.5, the eight seasons that compare directly): a defect fixed, not a gain.
+
+**Weeks with two or three moves are now offered.** The planner builds its options under its
+3-point price on each banked transfer, which almost never spends two in a week. Replayed, it sat
+at the five-transfer cap in 75% of weeks and made two or more moves in 9%. The elite pool (274
+managers with four or more top-50k finishes in six seasons) went into GW16 holding 2.5 on
+average, 5% of them at the cap, and made two or more moves in about 30% of GW11–15's weeks. The
+best two- and three-move weeks the free transfers cover are now added to the options, and the
+ranking judges them with the rest. Before GW16 the three-move week led on rivals beaten, points
+and robustness, while the planner's own price still chose one move, and the report says which is
+which. Since 19 December the planner prices each further banked transfer at 0.75 of the one
+before (above), so it makes two or more moves by itself in about two weeks of five.
+
 ### A learned policy, tested and not adopted
 
 `fpl rl` tests whether a policy learned from the nine seasons makes two of the planner's
@@ -696,6 +772,10 @@ Stated because they affect how much to trust an answer, not buried:
   who miss one: 45% to play an hour next time, 59% five matches on. History records no injury
   flags, so a 75% knock, which probably returns faster than that average, cannot be told apart
   from a player who was dropped.
+- **FPL's flag is the only news the model reads.** A manager saying a flagged player has trained
+  all week does not move it, so news like that has to be planned around by hand. The same goes
+  for a player back from a long absence: the minutes model reads recent appearances, so a fit
+  João Pedro, back after eight missed matches, projected 0.7 points a week until he plays.
 - **Replayed season totals carry about ±40 points of path noise.** A one-transfer difference early
   in a season sends the plan down a different path. Compare planners over all nine seasons, paired,
   never on one.

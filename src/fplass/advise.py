@@ -37,7 +37,7 @@ from .optimise import alternatives as alternatives_module
 from .optimise import chips as chips_module
 from .optimise import league as league_module
 from .optimise import milp
-from .optimise.policy import PolicyConfig, split_horizon
+from .optimise.policy import PolicyConfig, final_gameweek, split_horizon
 from .prices import calibrate as calibrate_module
 from .prices import decide as decide_module
 from .sim import project
@@ -147,11 +147,18 @@ def load_squad_state(
     bank = int(entry.get("last_deadline_bank") or 0)
 
     # Purchase prices: start from the current price, then override with what you actually paid
-    # wherever the transfer history records it.
+    # wherever the transfer history records it. The API lists transfers newest first, so they
+    # are replayed oldest first: a player bought, sold and bought again keeps the price of the
+    # latest purchase. Read in the API's order, the oldest won: a striker bought in GW3 at 9.0m
+    # and again in GW9 at 9.1m, now 9.3m, was priced to sell for 9.1m instead of 9.2m.
     price_by_element = dict(zip(players["element"], players["price"], strict=True))
     purchase = {e: int(price_by_element.get(e, 0)) for e in squad}
     try:
-        for transfer in client.entry_transfers(entry_id):
+        history_of_transfers = sorted(
+            client.entry_transfers(entry_id),
+            key=lambda t: (int(t.get("event") or 0), str(t.get("time") or "")),
+        )
+        for transfer in history_of_transfers:
             if transfer["element_in"] in purchase:
                 purchase[transfer["element_in"]] = int(transfer["element_in_cost"])
     except FPLAPIError:
@@ -285,7 +292,11 @@ def advise(
     )
     # The planning horizon, and the terminal value read from the weeks projected beyond it.
     expected_points, terminal = split_horizon(result.expected_points, config)
-    options = {**config.solve_options(), "terminal_value": terminal}
+    options = {
+        **config.solve_options(),
+        "terminal_value": terminal,
+        "final_gameweek": final_gameweek(con, season),
+    }
     horizon_slots = [int(np.where(result.gameweeks == g)[0][0]) for g in expected_points.columns]
     samples = result.points[:, :, horizon_slots]
     gameweeks = np.array(list(expected_points.columns))

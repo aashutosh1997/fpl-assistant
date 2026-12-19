@@ -53,7 +53,12 @@ POLICY_HOLD = "hold"
 POLICIES = (POLICY_CURRENT, POLICY_HOLD)
 
 # The planner's knobs live with the planner; re-exported here for the replay's callers.
-from ..optimise.policy import TERMINAL_WEEKS, PolicyConfig, split_horizon  # noqa: E402,F401
+from ..optimise.policy import (  # noqa: E402,F401
+    TERMINAL_WEEKS,
+    PolicyConfig,
+    final_gameweek,
+    split_horizon,
+)
 
 FORMATION_MIN = {"GKP": 1, "DEF": 3, "MID": 2, "FWD": 1}
 
@@ -339,7 +344,11 @@ def plan_current(
     which the roadmap does not schedule on.
     """
     inside, terminal = split_horizon(expected, config)
-    options = {**config.solve_options(), "terminal_value": terminal}
+    options = {
+        **config.solve_options(),
+        "terminal_value": terminal,
+        "final_gameweek": final_gameweek(con, season),
+    }
     if transfer_rules is not None:
         options["transfer_rules"] = transfer_rules
     time_limit = config.solver_time_limit

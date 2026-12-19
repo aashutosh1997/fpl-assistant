@@ -250,9 +250,15 @@ def test_a_banked_transfer_decay_prices_each_held_transfer_in_turn():
     assert config.banked_transfer_schedule() == pytest.approx((3.0, 1.5, 0.75, 0.375, 0.1875))
     assert config.solve_options()["banked_transfer_values"] == config.banked_transfer_schedule()
     assert "banked_transfer_decay=0.5" in config.tag()
-    # The default keeps the flat price, and its run files keep their name.
-    assert manager.PolicyConfig().banked_transfer_schedule() is None
-    assert manager.PolicyConfig().solve_options()["banked_transfer_values"] is None
+    # The default prices each further transfer at 0.75 of the one before.
+    assert manager.PolicyConfig().banked_transfer_schedule() == pytest.approx(
+        (3.0, 2.25, 1.6875, 1.265625, 0.94921875)
+    )
+    # 1.0 is the flat price: no schedule, and its run files say so in their name.
+    flat = manager.PolicyConfig.parse("banked_transfer_decay=1.0")
+    assert flat.banked_transfer_schedule() is None
+    assert flat.solve_options()["banked_transfer_values"] is None
+    assert "banked_transfer_decay=1.0" in flat.tag()
 
 
 def test_two_plays_of_a_chip_with_overlapping_windows_use_both_instances():

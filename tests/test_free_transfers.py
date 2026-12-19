@@ -68,3 +68,45 @@ def test_a_real_season_with_a_wildcard():
 def test_ignores_gameweeks_after_the_last_played():
     """A partially-populated history must not count weeks that have not happened."""
     assert _free_transfers(history({1: 0, 2: 0, 3: 0}), 2) == 2
+
+
+# ------------------------------------------------------------------ purchase prices
+
+
+class _Client:
+    """The four endpoints the squad loader reads, with a striker bought twice."""
+
+    def entry_history(self, entry_id):
+        played = [{"event": gw, "event_transfers": 0} for gw in range(1, 11)]
+        return {"current": played, "chips": []}
+
+    def entry_picks(self, entry_id, event):
+        return {"picks": [{"element": e} for e in (7, 8)]}
+
+    def entry(self, entry_id):
+        return {"last_deadline_bank": 5}
+
+    def entry_transfers(self, entry_id):
+        # Newest first, as the API lists them: bought in GW3, sold in GW6, bought again in GW9.
+        return [
+            {"event": 9, "time": "2026-10-31T03:21:54Z", "element_in": 7, "element_in_cost": 91,
+             "element_out": 5, "element_out_cost": 77},
+            {"event": 6, "time": "2026-10-03T10:00:00Z", "element_in": 5, "element_in_cost": 78,
+             "element_out": 7, "element_out_cost": 92},
+            {"event": 3, "time": "2026-08-29T10:00:00Z", "element_in": 7, "element_in_cost": 90,
+             "element_out": 4, "element_out_cost": 85},
+        ]
+
+
+def test_a_player_bought_twice_keeps_his_latest_purchase_price():
+    """The latest purchase sets the selling price. Read newest first, the oldest won: bought at
+    9.0m and again at 9.1m, now 9.3m, he was priced to sell for 9.1m instead of 9.2m."""
+    import pandas as pd
+
+    from fplass.advise import load_squad_state
+
+    players = pd.DataFrame({"element": [4, 5, 7, 8], "price": [85, 78, 93, 50]})
+    state = load_squad_state(_Client(), 1, 11, players)
+    assert state.players[7] == 91
+    assert state.selling_price(7, 93) == 92
+    assert state.players[8] == 50  # never transferred in: the current price stands

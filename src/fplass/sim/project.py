@@ -576,6 +576,8 @@ def build_projection_inputs(
     # team's rating was earned by.
     without_news = probabilities.reset_index(drop=True).copy() if availability is not None else None
 
+    # The most each player-match can feature by today's news; None when there is no news.
+    ceiling = None
     if availability is not None:
         deadlines = dict(
             con.execute(
@@ -590,6 +592,11 @@ def build_projection_inputs(
             status=flags["status"],
             chance_of_playing=flags["chance_of_playing_next_round"],
         )
+        ceiling = minutes_module.availability_ceiling(
+            flags.index,
+            status=flags["status"],
+            chance_of_playing=flags["chance_of_playing_next_round"],
+        ).to_numpy(dtype="float64")
 
     # The base model's own view, before recalibration and the lineup constraint. Stored alongside
     # the final probability so the recalibration layer is always fitted against the base model
@@ -629,8 +636,13 @@ def build_projection_inputs(
         else {}
     )
 
-    def finish(probs: pd.DataFrame) -> pd.DataFrame:
-        """Recalibration, new-signing widening and the lineup constraint, in that order."""
+    def finish(probs: pd.DataFrame, ceiling: np.ndarray | None = None) -> pd.DataFrame:
+        """Recalibration, new-signing widening and the lineup constraint, in that order.
+
+        With a ceiling, players carrying news are held where it left them while the lineup is
+        filled around them, and nothing afterwards may lift anyone past what FPL says he is fit
+        for (:func:`fplass.features.minutes.enforce_ceiling`).
+        """
         probs = probs.reset_index(drop=True).copy()
         if adjustment_features is not None:
             adjusted = models.minutes_adjustment.apply(
@@ -643,11 +655,17 @@ def build_projection_inputs(
             probs["p_full"] = adjusted
             probs["p_none"] = 1.0 - probs["p_full"] - probs["p_cameo"]
         probs = arrivals_module.widen(probs, player_matches, risk)
-        return minutes_module.calibrate_to_lineup(
-            probs.reset_index(drop=True), team_match.reset_index(drop=True), **targets
+        probs = minutes_module.calibrate_to_lineup(
+            probs.reset_index(drop=True),
+            team_match.reset_index(drop=True),
+            fixed=None if ceiling is None else ceiling < 1.0,
+            **targets,
         )
+        if ceiling is not None:
+            probs = minutes_module.enforce_ceiling(probs, ceiling)
+        return probs
 
-    probabilities = finish(probabilities)
+    probabilities = finish(probabilities, ceiling)
 
     # The redistribution above hands an injured player's minutes to his club-mates, and with the
     # team's expected goals unchanged it would hand them his goals too. Scale each side's expected

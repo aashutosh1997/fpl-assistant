@@ -33,9 +33,14 @@ class PolicyConfig:
     bench_weight: float = milp.DEFAULT_BENCH_WEIGHT
     banked_transfer_value: float = milp.DEFAULT_BANKED_TRANSFER_VALUE
     # Each further banked transfer is worth this fraction of the one before: the j-th held is
-    # priced at banked_transfer_value * decay**(j-1) a week. 1.0 is the flat price; 0.75, 0.5
-    # and 0.25 each lost 48-69 points a season to it on panel.5, with 4-7 times the hits.
-    banked_transfer_decay: float = 1.0
+    # priced at banked_transfer_value * decay**(j-1) a week, and 1.0 is a flat price. 0.75 is
+    # the default since 19 Dec 2026, chosen for how it plays, not for points. On panel.5 with
+    # the fixed rules it holds 2.8 transfers on average (the elite pool 2.5, flat 4.4) and makes
+    # two or more moves in 39% of weeks (elite 25%, flat 10%). It scores 12 points a season less
+    # than flat (SE 29; about 3 against 2021-22's idle-machine run), within the noise. Unlike
+    # the elite, who almost never take a hit, it takes 19 a season (flat 0.7). 0.5 and 0.25
+    # lost 29 and 59.
+    banked_transfer_decay: float = 0.75
     terminal_beta: float = 0.0  # share of the projection beyond the horizon credited at its end
     terminal_bank_value: float = 0.0  # points per 0.1m left in the bank at the horizon's end
     # Weight of each planned week relative to the one before (milp.solve). 1.0 weighs the eight
@@ -52,7 +57,9 @@ class PolicyConfig:
     chip_rule: str = "continuation"
     chip_gains: str | None = str(MEASURED_CHIP_GAINS)
     wildcard_candidates: int = 1
-    # A backstop only: the solver stops on the MIP gap, so replays are load-independent.
+    # A backstop: the solver normally stops on the MIP gap first, so replays are load-independent
+    # unless a hard solve runs into it. With eight workers on a 4+4-core M1, 2021-22's GW20
+    # wildcard most likely did: that season took a different path from an idle-machine run.
     solver_time_limit: int = 90
     # The game's rules a replayed season is played under (see fplass.backtest.rules): "current"
     # (2026-27's, for tuning the planner) or "season" (its own, for comparing with real managers).
@@ -150,6 +157,12 @@ class PolicyConfig:
         return chip_options.ContinuationThresholds.from_gains(
             gains, windows, exclude_season=season, floors=self.chip_floors
         ).floor_for
+
+
+def final_gameweek(con, season: str) -> int | None:
+    """The season's last gameweek: transfers carried out of it are worth nothing to the plan."""
+    row = con.execute("SELECT max(event) FROM fixtures WHERE season = ?", [season]).fetchone()
+    return int(row[0]) if row and row[0] is not None else None
 
 
 def split_horizon(

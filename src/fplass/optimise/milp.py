@@ -351,6 +351,7 @@ def solve(
     terminal_value: pd.Series | None = None,
     terminal_bank_value: float = 0.0,
     horizon_decay: float = 1.0,
+    final_gameweek: int | None = None,
     transfer_rules: TransferRules | None = None,
     time_limit: int = 120,
     mip_gap: float = DEFAULT_MIP_GAP,
@@ -408,10 +409,15 @@ def solve(
         terminal_bank_value: Points per 0.1m left in the bank at the end of the horizon, so
             money kept back for a later move is not treated as wasted.
         horizon_decay: The weight of each planned gameweek relative to the one before: the
-            k-th week's points, hits, banked transfers (at the flat price) and the horizon-end
-            values count ``horizon_decay**k``. 1.0, the default, weighs every week alike;
-            below 1 the plan leans on the near term, as the elite managers' transfers do
-            (``fpl study persona``). A per-transfer banked schedule is not discounted.
+            k-th week's points, hits, banked transfers (flat or per-transfer) and the
+            horizon-end values count ``horizon_decay**k``. 1.0, the default, weighs every week
+            alike; below 1 the plan leans on the near term, as the elite managers' transfers do
+            (``fpl study persona``).
+        final_gameweek: The season's last gameweek. Free transfers carried out of it are
+            worth nothing, so the balance after it earns no banked value; priced like any
+            other week, the last weeks of a season held transfers that could never be
+            used (six of nine replayed seasons went into their final gameweek holding
+            five). None prices every planned week.
         time_limit: Solver time limit in seconds, a backstop behind ``mip_gap``.
         mip_gap: Relative optimality gap the solver stops at; the stopping rule that makes a
             plan reproducible whatever else the machine is doing.
@@ -713,12 +719,18 @@ def solve(
         )
         contributions.append(terminal_bank_value * weight[last] * final_bank)
 
+    # Transfers carried out of the season's last gameweek can never be used.
+    banked_weeks = [gw for gw in gameweeks if final_gameweek is None or gw < final_gameweek]
     if banked_transfer_values is None:
         banked = banked_transfer_value * pulp.lpSum(
-            (weight[gw] * free_transfers[gw] if discounted else free_transfers[gw]) for gw in gameweeks
+            (weight[gw] * free_transfers[gw] if discounted else free_transfers[gw])
+            for gw in banked_weeks
         )
     else:
-        banked = _banked_schedule(problem, free_transfers, gameweeks, banked_transfer_values)
+        banked = _banked_schedule(
+            problem, free_transfers, banked_weeks, banked_transfer_values,
+            weight if discounted else None,
+        )
 
     problem += (
         pulp.lpSum(contributions)
@@ -763,13 +775,15 @@ def solve(
     )
 
 
-def _banked_schedule(problem, free_transfers, gameweeks, values: Sequence[float]):
+def _banked_schedule(
+    problem, free_transfers, gameweeks, values: Sequence[float], weight: dict | None = None
+):
     """The value of the transfers banked each week, one price per transfer held, in order.
 
     Each week's count is split into unit steps, the j-th worth ``values[j]``. Because the values
     do not increase, a maximiser fills the steps in order without needing an integer for each,
     so this is the concave piecewise-linear value of the count at the cost of a few continuous
-    variables.
+    variables. ``weight`` scales each week as ``horizon_decay`` does its points and hits.
     """
     marginal = [float(v) for v in values][:MAX_BANKED_TRANSFERS]
     if any(later > earlier + 1e-12 for earlier, later in zip(marginal, marginal[1:])):
@@ -783,7 +797,9 @@ def _banked_schedule(problem, free_transfers, gameweeks, values: Sequence[float]
     for gw in gameweeks:
         problem += pulp.lpSum(steps[gw, j] for j in range(len(marginal))) <= free_transfers[gw]
     return pulp.lpSum(
-        marginal[j] * steps[gw, j] for gw in gameweeks for j in range(len(marginal))
+        (weight[gw] if weight else 1.0) * marginal[j] * steps[gw, j]
+        for gw in gameweeks
+        for j in range(len(marginal))
     )
 
 

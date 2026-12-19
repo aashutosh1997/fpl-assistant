@@ -557,6 +557,17 @@ def test_a_flat_schedule_is_the_flat_price(points, universe, windows):
     assert scheduled.objective == pytest.approx(flat.objective, abs=1e-4)
 
 
+def test_a_schedule_is_discounted_like_the_flat_price(points, universe, windows):
+    """Leaning on the near term weighs banked transfers too, whichever way they are priced."""
+    held = _held(points, universe, windows, free_transfers=3)
+    flat = solve_scenario(points, universe, held, windows, allow_chips=False, horizon_decay=0.7)
+    scheduled = solve_scenario(
+        points, universe, held, windows, allow_chips=False, horizon_decay=0.7,
+        banked_transfer_values=(DEFAULT_BANKED_TRANSFER_VALUE,) * MAX_BANKED_TRANSFERS,
+    )
+    assert scheduled.objective == pytest.approx(flat.objective, abs=1e-4)
+
+
 def test_a_rising_schedule_is_refused(points, universe, windows):
     held = _held(points, universe, windows)
     with pytest.raises(ValueError, match="must not increase"):
@@ -639,3 +650,52 @@ def test_a_decayed_horizon_buys_the_near_haul_over_the_far_one(points, universe,
 
     assert bought() == {late}
     assert bought(horizon_decay=0.5) == {early}
+
+
+def _modest_upgrades(points, universe, held) -> pd.DataFrame:
+    """Three outsiders, one per position and club, a point and a half better than the best owned."""
+    boosted = points.copy()
+    position = universe.set_index("element")["position"]
+    club = universe.set_index("element")["team_id"]
+    owned_clubs = club.loc[list(held.elements)].value_counts()
+    picked: list[int] = []
+    for pos in ("DEF", "MID", "FWD"):
+        pool = [
+            e for e in universe["element"]
+            if e not in held.elements and position[e] == pos
+            and owned_clubs.get(club[e], 0) < CLUB_LIMIT - 1
+            and club[e] not in {club[p] for p in picked}
+        ]
+        cheapest = min(pool, key=lambda e: universe.set_index("element").at[e, "price"])
+        picked.append(cheapest)
+        best_owned = boosted.loc[[o for o in held.elements if position[o] == pos]].max()
+        boosted.loc[cheapest] = best_owned + 1.5
+    return boosted
+
+
+def test_transfers_carried_out_of_the_last_gameweek_are_worth_nothing(points, universe, windows):
+    """In the season's final week a stockpile is spent: nothing can use it afterwards.
+
+    Priced like any other week, five banked transfers in GW38 were held for a GW39 that does not
+    exist, so worthwhile last-week swaps went unmade.
+    """
+    held = _held(points, universe, windows, free_transfers=MAX_BANKED_TRANSFERS)
+    boosted = _modest_upgrades(points, universe, held)
+    last = GAMEWEEKS[-1]
+
+    def moves(**kwargs) -> int:
+        plan = solve(
+            boosted, universe, held, windows, gameweeks=[last], allow_chips=False,
+            time_limit=30, **kwargs
+        )
+        return len(plan.transfers_in.get(last, []))
+
+    assert moves(final_gameweek=last) > moves()
+
+
+def test_a_season_end_beyond_the_horizon_changes_nothing(points, universe, windows):
+    held = _held(points, universe, windows, free_transfers=2)
+    plain = solve_scenario(points, universe, held, windows, allow_chips=False)
+    far = solve_scenario(points, universe, held, windows, allow_chips=False, final_gameweek=38)
+    assert far.objective == pytest.approx(plain.objective, abs=1e-9)
+    assert far.transfers_in == plain.transfers_in

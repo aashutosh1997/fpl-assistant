@@ -340,6 +340,55 @@ def availability_by_gameweek(
     )
 
 
+def availability_ceiling(
+    index: pd.Index,
+    *,
+    status: pd.Series | None = None,
+    chance_of_playing: pd.Series | None = None,
+) -> pd.Series:
+    """The most each player can be expected to feature, from today's flags: 1.0 with no news.
+
+    ``chance_of_playing_next_round`` where FPL gives one; zero for a player who cannot feature
+    at all (injured, suspended, gone or not registered), whatever the percentage says; and a
+    half for a doubt FPL has not quantified, since it uses ``d`` for 75% and below.
+    """
+    target = pd.Series(1.0, index=index)
+    if chance_of_playing is not None:
+        chance = pd.to_numeric(chance_of_playing, errors="coerce") / 100.0
+        target = target.where(chance.isna(), chance)
+    if status is not None:
+        ruled_out = status.isin(["i", "s", "u", "n"])
+        target = target.mask(ruled_out, 0.0)
+        if chance_of_playing is not None:
+            unquantified_doubt = (status == "d") & pd.to_numeric(
+                chance_of_playing, errors="coerce"
+            ).isna()
+            target = target.mask(unquantified_doubt, 0.5)
+    return target
+
+
+def enforce_ceiling(probabilities: pd.DataFrame, ceiling) -> pd.DataFrame:
+    """Scale each player's chance of featuring back down to his ceiling wherever it is above it.
+
+    The steps after :func:`apply_availability` (the recalibration layer, the new-signing widening
+    and the lineup constraint) all move probabilities for their own reasons, and none of them
+    knows about the news. This is the last word: no player ends up likelier to feature than FPL
+    says he is fit to.
+    """
+    out = probabilities.copy()
+    ceiling = np.asarray(ceiling, dtype="float64")
+    play = (out["p_full"] + out["p_cameo"]).to_numpy(dtype="float64")
+    over = play > ceiling + 1e-12
+    scale = np.ones_like(play)
+    scale[over] = ceiling[over] / play[over]
+    out["p_full"] = out["p_full"].to_numpy(dtype="float64") * scale
+    out["p_cameo"] = out["p_cameo"].to_numpy(dtype="float64") * scale
+    out["p_none"] = 1.0 - out["p_full"] - out["p_cameo"]
+    if "expected_minutes" in out.columns:
+        out["expected_minutes"] = out["p_cameo"] * 30.0 + out["p_full"] * 82.0
+    return out
+
+
 def apply_availability(
     predictions: pd.DataFrame,
     *,
@@ -366,21 +415,7 @@ def apply_availability(
     """
     out = predictions.copy()
     play_probability = out["p_cameo"] + out["p_full"]
-
-    target = pd.Series(1.0, index=out.index)
-    if chance_of_playing is not None:
-        chance = pd.to_numeric(chance_of_playing, errors="coerce") / 100.0
-        target = target.where(chance.isna(), chance)
-    if status is not None:
-        # Hard zero for players who cannot feature at all, whatever the percentage says.
-        ruled_out = status.isin(["i", "s", "u", "n"])
-        target = target.mask(ruled_out, 0.0)
-        # A doubt with no percentage attached: FPL uses 'd' for 75% and below.
-        if chance_of_playing is not None:
-            unquantified_doubt = (status == "d") & pd.to_numeric(
-                chance_of_playing, errors="coerce"
-            ).isna()
-            target = target.mask(unquantified_doubt, 0.5)
+    target = availability_ceiling(out.index, status=status, chance_of_playing=chance_of_playing)
 
     # Capped at 1.0 so the ceiling can only ever pull a probability down. Without the cap, a
     # target of 1.0 (no news) divided by a modest predicted play probability produces a scale
@@ -493,6 +528,7 @@ def calibrate_to_lineup(
     *,
     starters: float = FULL_APPEARANCES_PER_TEAM,
     substitutes: float = SUBSTITUTE_APPEARANCES_PER_TEAM,
+    fixed: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Rescale minutes probabilities so each team fields a legal number of players.
 
@@ -527,19 +563,31 @@ def calibrate_to_lineup(
     The shift can be large for a promoted club whose players have no Premier League record —
     Coventry's raw starters summed to 4.3 — and that is the honest answer: eleven of them will
     start, and we do not know which, so the probability spreads across the squad.
+
+    ``fixed`` marks players held where they are: those carrying injury news. Without it a club
+    with several doubts was short of eleven after the news, and the shift that filled it lifted
+    the doubtful players too. Before GW16 of 2026/27 Calvert-Lewin, flagged 75%, came out 96%
+    likely to feature, with two flagged Leeds team-mates beside him at 95% and 94%. Held, their
+    share of the eleven and the three is taken as given and the shift fills the rest from the
+    others, which is the redistribution the lineup step exists for.
     """
     out = probabilities.copy()
     groups = pd.Series(team_match).to_numpy()
+    held = np.zeros(len(out), dtype=bool) if fixed is None else np.asarray(fixed, dtype=bool)
 
     for column, target in (("p_full", starters), ("p_cameo", substitutes)):
         values = out[column].to_numpy(dtype="float64").copy()
         for _, indices in pd.Series(np.arange(len(values))).groupby(groups):
             index = indices.to_numpy()
-            block = values[index]
-            if block.sum() <= 1e-9 or len(block) == 0:
+            free = index[~held[index]]
+            block = values[free]
+            if len(block) == 0 or block.sum() <= 1e-9:
                 continue
-            shift = _solve_tilt(block, min(target, len(block) * 0.98))
-            values[index] = 1.0 / (1.0 + np.exp(-(_logit(block) + shift)))
+            goal = min(target - values[index[held[index]]].sum(), len(block) * 0.98)
+            if goal <= 0:
+                continue
+            shift = _solve_tilt(block, goal)
+            values[free] = 1.0 / (1.0 + np.exp(-(_logit(block) + shift)))
         out[column] = values
 
     # Keep the three classes a valid distribution. Where the two targets cannot both be met —
