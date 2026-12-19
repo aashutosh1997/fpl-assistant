@@ -37,9 +37,9 @@ class PolicyConfig:
     # the default since 19 Dec 2026, chosen for how it plays, not for points. On panel.5 with
     # the fixed rules it holds 2.8 transfers on average (the elite pool 2.5, flat 4.4) and makes
     # two or more moves in 39% of weeks (elite 25%, flat 10%). It scores 12 points a season less
-    # than flat (SE 29; about 3 against 2021-22's idle-machine run), within the noise. Unlike
-    # the elite, who almost never take a hit, it takes 19 a season (flat 0.7). 0.5 and 0.25
-    # lost 29 and 59.
+    # than flat (SE 29; about 3 against 2021-22's idle-machine run), within the noise. With
+    # hits priced at the game's four it took 19 a season, where the elite take almost none;
+    # hit_price below closes that gap. 0.5 and 0.25 lost 29 and 59.
     banked_transfer_decay: float = 0.75
     terminal_beta: float = 0.0  # share of the projection beyond the horizon credited at its end
     terminal_bank_value: float = 0.0  # points per 0.1m left in the bank at the horizon's end
@@ -50,9 +50,11 @@ class PolicyConfig:
     horizon_decay: float = 1.0
     # What the plan charges itself per hit; the game always deducts four. Above four, the plan
     # waits for a free transfer unless a move clears the higher bar, as the elite managers do.
-    # On panel.5 with decay 0.75: 8 took 2.7 hits a season (0.75 alone 18.6, the elite 0.3) for
-    # +21 points a season (SE 42), and 6 took 7.7 for -10 (SE 28). Within the noise; not adopted.
-    hit_price: float = milp.HIT_COST
+    # 8 is the default since 19 Dec 2026, chosen for how it plays. On panel.5 with decay 0.75 it
+    # took 2.7 hits a season (four: 18.6; the elite pool: 0.3) and still made two or more moves
+    # in 29% of weeks, for +21 points a season over four (SE 42) and +9 over the flat price
+    # (SE 33), within the noise. 6 took 7.7 hits for -10 (SE 28).
+    hit_price: float = 8.0
     chip_floors: dict[str, float] | None = None  # None: the roadmap's defaults
     # "floors": flat floors. "continuation": the measured expected-best-later thresholds from a
     # chip-gains file (see `fpl backtest chips`), fitted with the replayed season left out.

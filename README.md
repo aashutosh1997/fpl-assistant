@@ -412,7 +412,7 @@ and every week crawled; GW2–15, Wildcard and Free Hit weeks left out of the mo
 | panel.5, 2026-27 rules fixed | Points a season | vs flat | Hits a season | Transfers held | Weeks at the cap | Rolls / one move / two or more | Weeks with a hit |
 |---|---|---|---|---|---|---|---|
 | Flat 3.0 | 2,261 | | 0.7 | 4.4 | 74% | 19% / 71% / 10% | 1% |
-| **Decay 0.75: the default** | **2,249** | −12 (SE 29, up in 3 of 9) | 18.6 | 2.8 | 14% | 36% / 25% / 39% | 24% |
+| **Decay 0.75: adopted** | **2,249** | −12 (SE 29, up in 3 of 9) | 18.6 | 2.8 | 14% | 36% / 25% / 39% | 24% |
 | Decay 0.5 | 2,232 | −29 (SE 35, up in 6 of 9) | 23.0 | 1.9 | 2% | 33% / 21% / 46% | 34% |
 | Decay 0.25 | 2,202 | −59 (SE 28, up in 1 of 9) | 28.2 | 1.4 | 0% | 22% / 24% / 55% | 44% |
 | *The elite pool, GW2–15* | | | 0.3 | 2.4 | 5% | 44% / 31% / 25% | 1% |
@@ -440,16 +440,18 @@ same day (27 replays in one pool of eight, 99 minutes):
 
 | panel.5, decay 0.75 | Points a season | vs 0.75 alone | vs flat | Hits a season | Transfers held | Weeks at the cap | Rolls / one move / two or more | Weeks with a hit |
 |---|---|---|---|---|---|---|---|---|
-| **Hit priced at 4, the game's: the default** | **2,249** | | −12 (SE 29) | 18.6 | 2.8 | 14% | 36% / 25% / 39% | 24% |
+| Hit priced at 4, the game's | 2,249 | | −12 (SE 29) | 18.6 | 2.8 | 14% | 36% / 25% / 39% | 24% |
 | Hit priced at 6 | 2,238 | −10 (SE 28, up in 2 of 9) | −23 (SE 25) | 7.7 | 3.1 | 16% | 39% / 28% / 33% | 11% |
-| Hit priced at 8 | 2,270 | +21 (SE 42, up in 6 of 9) | +9 (SE 33) | 2.7 | 3.1 | 13% | 35% / 36% / 29% | 5% |
+| **Hit priced at 8: the default** | **2,270** | +21 (SE 42, up in 6 of 9) | +9 (SE 33) | 2.7 | 3.1 | 13% | 35% / 36% / 29% | 5% |
 | *The elite pool, GW2–15* | | | | 0.3 | 2.4 | 5% | 44% / 31% / 25% | 1% |
 
 Priced at 8, the planner comes closest to the elite on every count: 2.7 hits a season rather
 than 18.6, while still making two or more moves in three weeks of ten. Points do not separate
 the three. 6 scores less than 4 and 8 more, an order no smooth effect would give, and single
 seasons swing by over 200 points between prices (2023-24 lost 209 at 8, 2018-19 gained 231).
-The default stays at four for now.
+Eight became the default on 19 December for the same reason as 0.75: it plays like the elite,
+and its points are within the noise. Earlier replays were played at four, and their trace files
+now say `hit_price=4.0`. The new default has not been replayed under each season's own rules.
 
 The flat run scores 11 a season more than the last replay of the default (2,250, 12 December):
 +1.5 from the final-gameweek fix, and +86 in 2021-22, which split from the earlier replay at a
@@ -716,7 +718,8 @@ best two- and three-move weeks the free transfers cover are now added to the opt
 ranking judges them with the rest. Before GW16 the three-move week led on rivals beaten, points
 and robustness, while the planner's own price still chose one move, and the report says which is
 which. Since 19 December the planner prices each further banked transfer at 0.75 of the one
-before (above), so it makes two or more moves by itself in about two weeks of five.
+before and charges itself eight points for a hit (above), so it makes two or more moves by
+itself in about three weeks of ten and rarely pays for one.
 
 ### A learned policy, tested and not adopted
 

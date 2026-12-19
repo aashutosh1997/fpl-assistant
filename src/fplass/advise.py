@@ -881,7 +881,7 @@ def _options_table(recommendation: Recommendation, names: dict[int, str]) -> lis
     robust = all("robustness" in o.metrics for o in options)
 
     if recommendation.objective == "points" or not rivals:
-        basis = "ranked on the planner's value (expected points, plus banked transfers)"
+        basis = "ranked on the planner's value (expected points, banked transfers, its price on hits)"
     elif recommendation.objective == "blend":
         basis = f"ranked on rivals beaten in {recommendation.league_name} and points together"
     else:
@@ -949,9 +949,10 @@ def _options_table(recommendation: Recommendation, names: dict[int, str]) -> lis
     pick = next((o for o in options if "value" in o.tags), None)
     if pick is not None and pick.rank != 1:
         lines.append(
-            f"  On points plus what it prices a banked transfer at — the economy the replay "
-            f"measured — the planner would choose #{pick.rank}. The league ranking counts only "
-            "points scored, so it gives an unspent transfer no value."
+            f"  On points, plus what it prices a banked transfer at and less the stiffer price "
+            f"it puts on a hit — the economy the replay measured — the planner would choose "
+            f"#{pick.rank}. The league ranking counts only points scored, so it gives an unspent "
+            "transfer no value and a hit only the game's four."
         )
     return lines
 

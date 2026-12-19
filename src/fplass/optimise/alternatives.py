@@ -11,7 +11,8 @@ So the planner proposes a pool and this module ranks it:
   different *decisions* rather than one decision with cosmetic changes in week seven. Rolling
   the transfer is always among them, as the reference every move has to beat.
 * **Ranked on the objective the plan was chosen on** — rivals beaten in a mini-league, the
-  planner's own value otherwise (expected points plus what it prices a banked transfer at) —
+  planner's own value otherwise (expected points, plus what it prices a banked transfer at,
+  less the surcharge its own hit price adds to the game's four) —
   with the spread of each candidate's points from the same simulated draws.
 * **Robustness.** The share of plausible projection revisions in which each candidate is the best
   of the pool. The revisions are the ones measured between consecutive deadlines over the replayed
@@ -50,7 +51,7 @@ TAG_LABELS = {
     "ceiling": "highest ceiling (P90)",
     "safest": "safest (P10)",
     "robust": "most robust",
-    "value": "the planner's pick on points plus banked transfers",
+    "value": "the planner's pick on points, banked transfers and its price on hits",
 }
 _TAG_METRICS = {
     "rivals": "expected_rivals_beaten",
@@ -141,9 +142,11 @@ def economy_credit(plan: Plan) -> float:
     """What the planner values in a plan beyond its starting elevens' points.
 
     The solver's objective adds a price on every free transfer carried into the next week and a
-    small weight on bench points to the points the elevens score; those are what make rolling a
-    transfer a real answer, and the ten-season replay is where their size was measured. Simulated
-    points alone would rank every sideways move above a roll.
+    small weight on bench points to the points the elevens score, and charges each hit its own
+    price (``PolicyConfig.hit_price``) where the game deducts four; the difference is part of
+    the credit. Those are what make rolling a transfer a real answer, and the ten-season replay
+    is where their size was measured. Simulated points alone would rank every sideways move
+    above a roll.
     """
     hits = HIT_COST * sum(plan.hits.values())
     return float(plan.objective) - (float(sum(plan.expected_points.values())) - hits)

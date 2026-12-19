@@ -261,6 +261,13 @@ def test_a_banked_transfer_decay_prices_each_held_transfer_in_turn():
     assert "banked_transfer_decay=1.0" in flat.tag()
 
 
+def test_the_plan_prices_a_hit_at_eight_by_default():
+    assert manager.PolicyConfig().solve_options()["hit_cost"] == 8.0
+    game = manager.PolicyConfig.parse("hit_price=4")
+    assert game.solve_options()["hit_cost"] == 4.0
+    assert "hit_price=4.0" in game.tag() and "hit_price" not in manager.PolicyConfig().tag()
+
+
 def test_two_plays_of_a_chip_with_overlapping_windows_use_both_instances():
     """2021-22 gave a second Free Hit from GW20 on top of the season's first (GW2-38)."""
     import pandas as pd
