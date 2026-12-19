@@ -429,10 +429,27 @@ price sat at the cap three weeks in four and made one move nearly every week. Th
 transfers the elite hold come from replaying each manager's transfers and hits under the rules,
 which reproduces every hit FPL charged them. It does not match them on hits: the elite took a
 hit in 1% of their weeks, and nine in ten took none at all, while 0.75 took one in 24% of the
-replayed weeks. It spends like them but does not wait like them once its bank is empty. The
-open test is a stiffer planning price on each hit. Every replay in this README before this one
-was played on the flat price, and their trace files are now tagged `banked_transfer_decay=1.0`.
-The default's replay under each season's own rules has not been run.
+replayed weeks. It spends like them but does not wait like them once its bank is empty. Under
+each season's own rules it scores 2,194 against the flat price's 2,193 (+1, SE 24, up in 6 of
+9), with 19.9 hits against 18.8. Every replay in this README before this one was played on the
+flat price, and their trace files are now tagged `banked_transfer_decay=1.0`.
+
+**A stiffer price on each hit, tested.** `hit_price` is what the plan charges itself for each
+transfer beyond the free ones; the game still deducts four. Replayed on the 0.75 default the
+same day (27 replays in one pool of eight, 99 minutes):
+
+| panel.5, decay 0.75 | Points a season | vs 0.75 alone | vs flat | Hits a season | Transfers held | Weeks at the cap | Rolls / one move / two or more | Weeks with a hit |
+|---|---|---|---|---|---|---|---|---|
+| **Hit priced at 4, the game's: the default** | **2,249** | | −12 (SE 29) | 18.6 | 2.8 | 14% | 36% / 25% / 39% | 24% |
+| Hit priced at 6 | 2,238 | −10 (SE 28, up in 2 of 9) | −23 (SE 25) | 7.7 | 3.1 | 16% | 39% / 28% / 33% | 11% |
+| Hit priced at 8 | 2,270 | +21 (SE 42, up in 6 of 9) | +9 (SE 33) | 2.7 | 3.1 | 13% | 35% / 36% / 29% | 5% |
+| *The elite pool, GW2–15* | | | | 0.3 | 2.4 | 5% | 44% / 31% / 25% | 1% |
+
+Priced at 8, the planner comes closest to the elite on every count: 2.7 hits a season rather
+than 18.6, while still making two or more moves in three weeks of ten. Points do not separate
+the three. 6 scores less than 4 and 8 more, an order no smooth effect would give, and single
+seasons swing by over 200 points between prices (2023-24 lost 209 at 8, 2018-19 gained 231).
+The default stays at four for now.
 
 The flat run scores 11 a season more than the last replay of the default (2,250, 12 December):
 +1.5 from the final-gameweek fix, and +86 in 2021-22, which split from the earlier replay at a

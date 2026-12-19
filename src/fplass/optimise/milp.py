@@ -351,6 +351,7 @@ def solve(
     terminal_value: pd.Series | None = None,
     terminal_bank_value: float = 0.0,
     horizon_decay: float = 1.0,
+    hit_cost: float = HIT_COST,
     final_gameweek: int | None = None,
     transfer_rules: TransferRules | None = None,
     time_limit: int = 120,
@@ -413,6 +414,9 @@ def solve(
             horizon-end values count ``horizon_decay**k``. 1.0, the default, weighs every week
             alike; below 1 the plan leans on the near term, as the elite managers' transfers do
             (``fpl study persona``).
+        hit_cost: What the plan charges itself for each transfer beyond the free ones. The
+            game deducts ``HIT_COST`` (four) whatever this is; a higher price makes the plan
+            wait for a free transfer unless a move clears it, as the elite managers do.
         final_gameweek: The season's last gameweek. Free transfers carried out of it are
             worth nothing, so the balance after it earns no banked value; priced like any
             other week, the last weeks of a season held transfers that could never be
@@ -734,7 +738,7 @@ def solve(
 
     problem += (
         pulp.lpSum(contributions)
-        - HIT_COST * pulp.lpSum((weight[gw] * hits[gw] if discounted else hits[gw]) for gw in gameweeks)
+        - hit_cost * pulp.lpSum((weight[gw] * hits[gw] if discounted else hits[gw]) for gw in gameweeks)
         + banked
     )
 

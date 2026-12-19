@@ -48,6 +48,11 @@ class PolicyConfig:
     # the eight-week sum (`fpl study persona`), so this tests leaning on the near term: on
     # panel.5, 0.85 lost 30 points a season (SE 27) and 0.7 lost 37 (SE 45). Not adopted.
     horizon_decay: float = 1.0
+    # What the plan charges itself per hit; the game always deducts four. Above four, the plan
+    # waits for a free transfer unless a move clears the higher bar, as the elite managers do.
+    # On panel.5 with decay 0.75: 8 took 2.7 hits a season (0.75 alone 18.6, the elite 0.3) for
+    # +21 points a season (SE 42), and 6 took 7.7 for -10 (SE 28). Within the noise; not adopted.
+    hit_price: float = milp.HIT_COST
     chip_floors: dict[str, float] | None = None  # None: the roadmap's defaults
     # "floors": flat floors. "continuation": the measured expected-best-later thresholds from a
     # chip-gains file (see `fpl backtest chips`), fitted with the replayed season left out.
@@ -106,6 +111,7 @@ class PolicyConfig:
             "banked_transfer_values": self.banked_transfer_schedule(),
             "terminal_bank_value": self.terminal_bank_value,
             "horizon_decay": self.horizon_decay,
+            "hit_cost": self.hit_price,
         }
 
     def banked_transfer_schedule(self) -> tuple[float, ...] | None:
@@ -122,7 +128,7 @@ class PolicyConfig:
         default = PolicyConfig()
         parts = []
         for name in ("horizon", "bench_weight", "banked_transfer_value", "banked_transfer_decay",
-                     "terminal_beta", "terminal_bank_value", "horizon_decay"):
+                     "terminal_beta", "terminal_bank_value", "horizon_decay", "hit_price"):
             if getattr(self, name) != getattr(default, name):
                 parts.append(f"{name}={getattr(self, name)}")
         if self.chip_floors:

@@ -231,6 +231,12 @@ def test_takes_a_hit_when_the_gain_clearly_exceeds_it(points, universe, windows)
     bought = {e for players in plan.transfers_in.values() for e in players}
     assert star in bought, "a 50-point upgrade should be worth a 4-point hit"
 
+    # Priced far above its gain, the hit is refused and the plan waits for next week's free one.
+    patient = solve_scenario(boosted, universe, held, windows, allow_chips=False, hit_cost=1000.0)
+    assert sum(patient.hits.values()) == 0
+    assert star not in patient.transfers_in.get(GAMEWEEKS[0], [])
+    assert star in patient.transfers_in.get(GAMEWEEKS[1], [])
+
 
 def test_free_transfers_never_exceed_the_cap(points, universe, windows):
     """You may bank at most five; a plan that assumes more is unexecutable."""
